@@ -103,7 +103,10 @@ def build_tf_subject_signature(
         power_mode=str(getattr(result, "power_mode", meta.get("power_mode", "stored"))),
         time_selection=str(meta.get("time_selection", "")),
         baseline_grand_average=bool(meta.get("baseline_grand_average", False)),
-        extra_key_parts=normalize_extra_key_parts(extra_key_parts),
+        extra_key_parts=normalize_extra_key_parts({
+            **{key: meta[key] for key in ("run_aggregation", "tfr_signature") if key in meta},
+            **(extra_key_parts or {}),
+        }),
     )
 
 

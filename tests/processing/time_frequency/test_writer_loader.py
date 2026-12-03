@@ -82,6 +82,23 @@ def test_matlab_writer_is_loadable(tmp_path: Path) -> None:
     assert power.shape == result.power_db.shape
 
 
+def test_trial_anchors_roundtrip_with_singleton_axes(tmp_path: Path) -> None:
+    result = _result(tmp_path / "sub-01_task-test_ieeg.vhdr")
+    result.power_db = result.power_db[:1, :1, :1]
+    result.baseline_db = result.baseline_db[:1, :1, :1]
+    result.trial_ids = result.trial_ids[:1]
+    result.channel_names = result.channel_names[:1]
+    result.frequency_hz = result.frequency_hz[:1]
+    result.trial_anchors = [{"onset": 10.1, "duration": 0.0, "type": "Stimulus", "description": "S 1", "sample": 1010}]
+    for output_format in ("hdf5", "matlab"):
+        writer = TimeFrequencyProcessingWriter(
+            TimeFrequencyWriterParams(bids_root=tmp_path, output_format=output_format)
+        )
+        loaded = load_time_frequency_result(writer.write(result))
+        assert loaded.trial_anchors == result.trial_anchors
+        np.testing.assert_array_equal(loaded.power_db, result.power_db)
+
+
 def test_writer_accepts_events_tsv_style_events_without_type(tmp_path: Path) -> None:
     result = _result(tmp_path / "sub-01_task-test_ieeg.vhdr")
     result.events = [

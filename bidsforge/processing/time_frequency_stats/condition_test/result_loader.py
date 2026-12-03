@@ -58,6 +58,8 @@ def _load_hdf5(path: Path) -> TimeFrequencyConditionTestResult:
             condition_a_trial_count=int(np.asarray(fh["meta/trial_counts"][:]).ravel()[0]),
             condition_b_trial_count=int(np.asarray(fh["meta/trial_counts"][:]).ravel()[1]),
             source_tfr_file=source,
+            source_tfr_files=_load_optional_str_list(fh, "provenance/source_tfr_files") or [source],
+            source_table_files=_load_optional_str_list(fh, "provenance/source_table_files"),
             source_ieeg_files=_load_optional_str_list(fh, "provenance/source_ieeg_files"),
             source_electrodes_files=_load_optional_str_list(
                 fh,
@@ -117,14 +119,37 @@ def _load_matlab(path: Path) -> TimeFrequencyConditionTestResult:
     n_channels = len(channels)
     n_freqs = int(np.asarray(root.axes.frequency_hz).size)
     n_times = int(np.asarray(root.axes.time_s).size)
+    trial_counts = np.asarray(getattr(meta, "trial_counts", [0, 0])).ravel()
+    permutations = getattr(root.stats.condition_contrast, "permuted_t_values", None)
+    provenance = root.provenance
+    source = mat_str(getattr(provenance, "source_tfr_file", None), default=str(path))
     return TimeFrequencyConditionTestResult(
-        source_group=BIDSFileGroup(primary=BIDSFile.from_path(str(path))),
-        metadata={"analysis_type": mat_str(getattr(meta, "analysis_type", None))},
+        source_group=BIDSFileGroup(primary=BIDSFile.from_path(source)),
+        metadata={
+            key: mat_str(getattr(meta, key, None))
+            for key in ("analysis_type", "run_aggregation", "tfr_signature", "time_selection")
+            if hasattr(meta, key)
+        } | {
+            "baseline_grand_average": bool(getattr(meta, "baseline_grand_average", False)),
+            "equal_var": bool(getattr(meta, "equal_var", False)),
+            "min_trials_per_condition": int(getattr(meta, "min_trials_per_condition", 2)),
+        },
+        source_tfr_file=source,
+        source_tfr_files=mat_str_list(getattr(provenance, "source_tfr_files", None)) or [source],
+        source_ieeg_files=mat_str_list(getattr(provenance, "source_ieeg_files", None)),
+        source_electrodes_files=mat_str_list(getattr(provenance, "source_electrodes_files", None)),
+        source_table_files=mat_str_list(getattr(provenance, "source_table_files", None)),
         channel_names=channels,
         frequency_hz=np.asarray(root.axes.frequency_hz, dtype=np.float64).ravel(),
         time_axis_s=np.asarray(root.axes.time_s, dtype=np.float64).ravel(),
         condition_a=cond_a,
         condition_b=cond_b,
+        condition_a_trial_count=int(trial_counts[0]),
+        condition_b_trial_count=int(trial_counts[1]),
+        stats_valid=bool(getattr(meta, "stats_valid", False)),
+        power_mode=mat_str(getattr(meta, "power_mode", None), default="stored"),
+        p_value_correction_method=mat_str(getattr(meta, "p_value_correction_method", None), default="fdr_bh"),
+        significance_alpha=float(getattr(meta, "significance_alpha", 0.05)),
         signal_activity=TFConditionPair(
             condition_a=TFConditionEstimate(
                 mean=_coerce_tf_map(
@@ -194,6 +219,10 @@ def _load_matlab(path: Path) -> TimeFrequencyConditionTestResult:
                 n_freqs=n_freqs,
                 n_times=n_times,
                 dtype=bool,
+            ),
+            permuted_t_values=(
+                np.asarray(permutations, dtype=np.float32).reshape(-1, n_channels, n_freqs, n_times)
+                if permutations is not None else None
             ),
         ),
     )

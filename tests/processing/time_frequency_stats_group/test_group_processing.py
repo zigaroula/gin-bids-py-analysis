@@ -248,6 +248,51 @@ def test_custom_cluster_requires_subject_permutations(tmp_path: Path) -> None:
         )
 
 
+def test_subject_aggregation_counts_sites_and_weights_patients_equally(tmp_path: Path) -> None:
+    two = _map(2)
+    two[0, 0] = np.nan
+    files = [
+        _write_condition_subject(
+            tmp_path, subject="01", channels=["A1", "A2"], t_values=np.stack([two, _map(4)]),
+        ),
+        _write_condition_subject(tmp_path, subject="02", channels=["A1"], t_values=_map(8)[None]),
+    ]
+    group = BIDSFileGroup(primary=files[0], secondaries=files[1:])
+    options = dict(
+        aggregation_unit="subject", roi_mode="manual",
+        manual_region_channels={"ROI_A": {"01": ["A1", "A2"], "02": ["A1"]}},
+    )
+    params = TimeFrequencyConditionTestGroupParams(**options)
+    result = TimeFrequencyConditionTestGroupProcessing(params).process_group(group)
+    expected_mean, expected_sem = _map(5.5), _map(2.5)
+    expected_mean[0, 0], expected_sem[0, 0] = 6, 2
+    np.testing.assert_allclose(result.source_metric.mean[0], expected_mean)
+    np.testing.assert_allclose(result.source_metric.sem[0], expected_sem)
+    assert result.valid_unit_count[0].tolist() == [[2, 2, 2], [2, 2, 2]]
+    assert result.valid_site_count[0].tolist() == [[2, 3, 3], [3, 3, 3]]
+    assert result.source_metric_contributions.labels == [["01", "02"]]
+    assert len(result.contributions) == 3
+    for output_format in ("hdf5", "matlab"):
+        writer = TimeFrequencyConditionTestGroupWriter(
+            TimeFrequencyConditionTestGroupWriterParams(bids_root=tmp_path, output_format=output_format)
+        )
+        path = writer.write(result)
+        assert path == writer.get_output_path(group)
+        loaded = load_time_frequency_condition_test_group_result(path)
+        assert loaded.aggregation_unit == "subject"
+        np.testing.assert_array_equal(loaded.valid_unit_count, result.valid_unit_count)
+        np.testing.assert_array_equal(loaded.valid_site_count, result.valid_site_count)
+
+    clusters = TimeFrequencyConditionTestGroupParams(
+        **options, p_value_correction_method="cluster_permutation",
+        cluster_permutation_method="sign_flip", n_group_permutations=8, permutation_seed=1,
+    )
+    randomized = TimeFrequencyConditionTestGroupProcessing(clusters).process_group(group)
+    assert randomized.source_metric_stats.cluster_null_distributions[0].shape == (8,)
+    with pytest.raises(ValueError, match="use sign_flip"):
+        TimeFrequencyConditionTestGroupParams(**options, p_value_correction_method="cluster_permutation")
+
+
 def _map(value: float, *, freqs: int = 2, times: int = 3) -> np.ndarray:
     return np.full((freqs, times), value, dtype=np.float64)
 

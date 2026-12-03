@@ -42,6 +42,7 @@ class BaseTimeFrequencyStatsResult(BaseProcessingResult):
     condition_b_trial_count: int = 0
     resolved_trials: list[ResolvedTrial] = field(default_factory=list)
     source_tfr_file: str = ""
+    source_tfr_files: list[str] = field(default_factory=list)
     source_table_files: list[str] = field(default_factory=list)
     source_ieeg_files: list[str] = field(default_factory=list)
     source_electrodes_files: list[str] = field(default_factory=list)
@@ -102,6 +103,10 @@ class BaseTimeFrequencyStatsResult(BaseProcessingResult):
             "trials": self._trial_table_tree(),
             "provenance": {
                 "source_tfr_file": str(self.source_tfr_file),
+                "source_tfr_files": np.asarray(
+                    self.source_tfr_files or ([self.source_tfr_file] if self.source_tfr_file else []),
+                    dtype=object,
+                ),
                 "source_table_files": np.asarray(self.source_table_files, dtype=object),
                 "source_ieeg_files": np.asarray(self.source_ieeg_files, dtype=object),
                 "source_electrodes_files": np.asarray(
@@ -112,6 +117,9 @@ class BaseTimeFrequencyStatsResult(BaseProcessingResult):
                 "pipeline_version": pipeline_version,
             },
         }
+        for key in ("run_aggregation", "tfr_signature"):
+            if key in self.metadata:
+                tree["meta"][key] = str(self.metadata[key])
         if include_epochs and self.epochs.condition_a.ndim == 4:
             tree["epochs"] = {
                 self.condition_a: compressed(

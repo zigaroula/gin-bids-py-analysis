@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -11,6 +12,8 @@ from bidsforge.processing.time_frequency_stats.condition_test import (
     TimeFrequencyConditionTestResult,
     load_time_frequency_condition_test_result,
 )
+from bidsforge.processing.time_frequency_stats.processor import tf_stats_output_entities
+from bidsforge.processing.utils.channels import normalize_channel_name
 from bidsforge.processing.utils.group_stats import ROIChannelContribution
 from bidsforge.processing.utils.time_frequency_group_stats import (
     build_tf_cluster_null_from_permutations,
@@ -84,6 +87,8 @@ class _ROIStats:
     cluster_labels: np.ndarray | None
     cluster_sums: np.ndarray | None
     cluster_null: np.ndarray | None
+    valid_site_count: np.ndarray
+    valid_unit_count: np.ndarray
 
 
 _METRIC_EXTRACTORS = {
@@ -149,6 +154,7 @@ class TimeFrequencyConditionTestGroupProcessing(BaseTimeFrequencyStatsGroupProce
 
         return TimeFrequencyConditionTestGroupResult(
             source_group=group,
+            output_entities=tf_stats_output_entities(files),
             metadata=_build_metadata(self.params, first),
             frequency_hz=first.frequency_hz.copy(),
             time_axis_s=first.time_axis_s.copy(),
@@ -215,6 +221,13 @@ class TimeFrequencyConditionTestGroupProcessing(BaseTimeFrequencyStatsGroupProce
                 labels=[item.labels for item in roi_stats],
             ),
             primary_condition_metric=self.params.primary_condition_metric,
+            aggregation_unit=self.params.aggregation_unit,
+            valid_site_count=self.stack_maps(
+                [item.valid_site_count for item in roi_stats], n_freqs, n_times,
+            ).astype(np.int64),
+            valid_unit_count=self.stack_maps(
+                [item.valid_unit_count for item in roi_stats], n_freqs, n_times,
+            ).astype(np.int64),
         )
 
     def _collect_records(
@@ -244,12 +257,32 @@ def _process_roi(
     params: TimeFrequencyConditionTestGroupParams,
 ) -> _ROIStats:
     samples = np.stack([record.values for record in records], axis=0)
+    valid_site_count = np.isfinite(samples).sum(axis=0)
+    samples_a = np.stack([record.condition_a_values for record in records], axis=0)
+    samples_b = np.stack([record.condition_b_values for record in records], axis=0)
+    labels = [f"{record.subject}/{record.channel}" for record in records]
+    if params.aggregation_unit == "subject":
+        by_subject: dict[str, list[int]] = defaultdict(list)
+        sites: set[tuple[str, str]] = set()
+        for index, record in enumerate(records):
+            site = (record.subject, normalize_channel_name(record.channel))
+            if site in sites:
+                raise ValueError(
+                    f"Repeated site {record.subject}/{record.channel} in ROI {roi!r}. "
+                    "Pool its runs in time_frequency_condition_test before subject aggregation."
+                )
+            sites.add(site)
+            by_subject[record.subject].append(index)
+        labels = list(by_subject)
+        samples, samples_a, samples_b = (
+            _subject_means(maps, by_subject) for maps in (samples, samples_a, samples_b)
+        )
     t_values, p_raw, mean_values, sem_values = compute_one_sample_tf_maps(samples)
     p_values = correct_tf_p_values(p_raw, method=params.p_value_correction_method)
     sig = np.isfinite(p_values) & (p_values < params.significance_alpha)
     cluster_labels = cluster_sums = cluster_null = None
     if params.p_value_correction_method == "cluster_permutation":
-        perm_list = _permutation_list(records, params)
+        perm_list = _permutation_list(records, samples, params)
         cluster_null = build_tf_cluster_null_from_permutations(
             perm_list,
             cluster_threshold_alpha=params.cluster_threshold_alpha,
@@ -263,8 +296,6 @@ def _process_roi(
         )
         p_values = p_raw.copy()
 
-    samples_a = np.stack([record.condition_a_values for record in records], axis=0)
-    samples_b = np.stack([record.condition_b_values for record in records], axis=0)
     mean_a, sem_a = compute_condition_tf_stats(samples_a)
     mean_b, sem_b = compute_condition_tf_stats(samples_b)
     return _ROIStats(
@@ -283,16 +314,30 @@ def _process_roi(
         source_samples=samples,
         condition_a_samples=samples_a,
         condition_b_samples=samples_b,
-        labels=[f"{record.subject}/{record.channel}" for record in records],
+        labels=labels,
         contributions=[record.as_summary() for record in records],
         cluster_labels=cluster_labels,
         cluster_sums=cluster_sums,
         cluster_null=cluster_null,
+        valid_site_count=valid_site_count,
+        valid_unit_count=np.isfinite(samples).sum(axis=0),
     )
+
+
+def _subject_means(maps: np.ndarray, by_subject: dict[str, list[int]]) -> np.ndarray:
+    means = []
+    for indices in by_subject.values():
+        sites = maps[indices]
+        finite = np.isfinite(sites)
+        count = finite.sum(axis=0)
+        total = np.sum(sites, axis=0, where=finite, dtype=np.float64)
+        means.append(np.divide(total, count, out=np.full(total.shape, np.nan), where=count > 0))
+    return np.stack(means)
 
 
 def _permutation_list(
     records: list[_ContributionRecord],
+    samples: np.ndarray,
     params: TimeFrequencyConditionTestGroupParams,
 ) -> list[np.ndarray]:
     if params.cluster_permutation_method == "custom":
@@ -302,7 +347,6 @@ def _permutation_list(
             )
         return [np.asarray(record.permuted_values, dtype=np.float64) for record in records]
     rng = np.random.default_rng(params.permutation_seed)
-    samples = np.stack([record.values for record in records], axis=0)
     out = []
     for sample in samples:
         signs = rng.choice([-1.0, 1.0], size=(params.n_group_permutations, 1, 1))
@@ -320,7 +364,11 @@ def _load_input(stats_file: BIDSFile, *, source_metric: str) -> _ConditionInput:
     base = build_tf_subject_input(
         stats_file,
         result,
-        extra_key_parts={"primary_condition_metric": source_metric},
+        extra_key_parts={
+            "primary_condition_metric": source_metric,
+            "equal_var": bool(result.metadata.get("equal_var", False)),
+            "min_trials_per_condition": int(result.metadata.get("min_trials_per_condition", 2)),
+        },
     )
     values = dict(base.__dict__)
     values["result"] = result
@@ -372,6 +420,7 @@ def _build_metadata(
 ) -> dict[str, object]:
     return {
         "primary_condition_metric": params.primary_condition_metric,
+        "aggregation_unit": params.aggregation_unit,
         "cluster_permutation_method": params.cluster_permutation_method,
         "cluster_threshold_alpha": float(params.cluster_threshold_alpha),
         "cluster_percentile_alpha": float(params.cluster_percentile_alpha),
@@ -379,4 +428,6 @@ def _build_metadata(
         "power_mode": first.result.power_mode,
         "time_selection": str(first.result.metadata.get("time_selection", "")),
         "baseline_grand_average": bool(first.result.metadata.get("baseline_grand_average", False)),
+        "run_aggregation": str(first.result.metadata.get("run_aggregation", "")),
+        "tfr_signature": str(first.result.metadata.get("tfr_signature", "")),
     }

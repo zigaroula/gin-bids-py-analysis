@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from bidsforge.processing.utils.serialization import OutputTree
 
 from ..result import (
@@ -26,6 +28,9 @@ class TimeFrequencyConditionTestGroupResult(BaseTimeFrequencyStatsGroupResult):
         default_factory=TFIndexedConditionContributions
     )
     primary_condition_metric: str = "t_values"
+    aggregation_unit: str = "channel"
+    valid_site_count: np.ndarray = field(default_factory=lambda: np.empty((0, 0, 0), dtype=np.int64))
+    valid_unit_count: np.ndarray = field(default_factory=lambda: np.empty((0, 0, 0), dtype=np.int64))
 
     def to_output_tree(
         self,
@@ -50,6 +55,8 @@ class TimeFrequencyConditionTestGroupResult(BaseTimeFrequencyStatsGroupResult):
             "source_metric": self.source_metric_stats.to_output_dict(),
             "source_metric_epoch": self.source_metric_epoch.to_output_dict(),
         }
+        tree["data"]["valid_site_count"] = self.valid_site_count
+        tree["data"]["valid_unit_count"] = self.valid_unit_count
         tree["contributions"]["source_metric"] = self.source_metric_contributions.to_output_dict(  # type: ignore[index]
             region_names=self.region_names,
             key=self.primary_condition_metric,
@@ -62,4 +69,5 @@ class TimeFrequencyConditionTestGroupResult(BaseTimeFrequencyStatsGroupResult):
             )
         )
         tree["meta"]["primary_condition_metric"] = str(self.primary_condition_metric)  # type: ignore[index]
+        tree["meta"]["aggregation_unit"] = self.aggregation_unit  # type: ignore[index]
         return tree

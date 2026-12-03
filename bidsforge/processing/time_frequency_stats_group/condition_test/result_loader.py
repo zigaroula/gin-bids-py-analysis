@@ -91,6 +91,9 @@ def _load_hdf5(path: Path) -> TimeFrequencyConditionTestGroupResult:
                 dataset_or_none(fh, "meta/primary_condition_metric"),
                 default="t_values",
             ),
+            aggregation_unit=str_scalar(dataset_or_none(fh, "meta/aggregation_unit"), default="channel"),
+            valid_site_count=_load_count(fh, "data/valid_site_count"),
+            valid_unit_count=_load_count(fh, "data/valid_unit_count"),
         )
 
 
@@ -163,7 +166,24 @@ def _load_matlab(path: Path) -> TimeFrequencyConditionTestGroupResult:
             getattr(root.meta, "primary_condition_metric", None),
             default="t_values",
         ),
+        aggregation_unit=mat_str(getattr(root.meta, "aggregation_unit", None), default="channel"),
+        valid_site_count=_mat_count(root.data, "valid_site_count", n_rois, n_freqs, n_times),
+        valid_unit_count=_mat_count(root.data, "valid_unit_count", n_rois, n_freqs, n_times),
     )
+
+
+def _load_count(fh: h5py.File, key: str) -> np.ndarray:
+    data = dataset_or_none(fh, key)
+    if data is None:
+        return np.empty((0, 0, 0), dtype=np.int64)
+    return np.asarray(data[:], dtype=np.int64)
+
+
+def _mat_count(data: object, key: str, *shape: int) -> np.ndarray:
+    values = getattr(data, key, None)
+    if values is None or not np.asarray(values).size:
+        return np.empty((0, 0, 0), dtype=np.int64)
+    return np.asarray(values, dtype=np.int64).reshape(shape)
 
 
 def _require_schema(fh: h5py.File, name: str, analysis_type: str) -> None:

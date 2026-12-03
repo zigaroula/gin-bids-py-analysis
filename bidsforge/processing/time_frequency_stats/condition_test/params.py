@@ -10,6 +10,13 @@ from ..params import BaseTimeFrequencyStatsParams, BaseTimeFrequencyStatsWriterP
 class TimeFrequencyConditionTestParams(BaseTimeFrequencyStatsParams):
     """Parameters for condition A vs B statistics on stored TFR derivatives."""
 
+    run_aggregation: Literal["recording", "pooled_trials"] = Field(
+        default="recording",
+        description=(
+            "Test each run separately or pool trials per channel before testing. "
+            "Pooled runs must share subject, session, task, source description and compatible TFR settings."
+        ),
+    )
     equal_var: bool = Field(
         default=False,
         description="Forwarded to scipy.stats.ttest_ind; False selects Welch's t-test.",

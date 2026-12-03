@@ -35,6 +35,7 @@ MANUAL_REGION_CHANNELS = {
 }
 
 PARAMS = TimeFrequencyConditionTestGroupParams(
+    aggregation_unit="channel",
     primary_condition_metric="t_values",
     p_value_correction_method="none",
     cluster_permutation_method="custom",
@@ -72,6 +73,9 @@ def main() -> list[Path]:
     print(f"Found {len(files)} TF condition-test file(s) in {len(groups)} group(s).")
     processor = TimeFrequencyConditionTestGroupProcessing(PARAMS)
     writer = TimeFrequencyConditionTestGroupWriter(WRITER_PARAMS)
+    paths = [writer.get_output_path(group) for group in groups]
+    if len(set(paths)) != len(paths):
+        raise ValueError("Multiple compatible groups share an output path. Refine STATS_FILTERS.")
     out_paths = processor.run(groups, writer, n_jobs=N_JOBS, skip_existing=SKIP_EXISTING)
     for path in out_paths:
         print(f"Wrote {path}")

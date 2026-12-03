@@ -42,6 +42,7 @@ def resolve_input_events(
     source: EventSource,
     *,
     primary_file: BIDSFile | None = None,
+    measured_only: bool = False,
 ) -> ResolvedInputEvents:
     """Resolve processor input events from annotations or a secondary TSV.
 
@@ -74,7 +75,7 @@ def resolve_input_events(
     if source == "events_tsv" or (source == "auto" and events_file is not None):
         assert events_file is not None
         return ResolvedInputEvents(
-            events=_load_events_tsv_as_annotations(events_file),
+            events=_load_events_tsv_as_annotations(events_file, measured_only=measured_only),
             source_requested=source,
             source_resolved="events_tsv",
             onset_precision="exact_time",
@@ -113,9 +114,24 @@ def _matching_events_tsv(
     return candidates[0]
 
 
-def _load_events_tsv_as_annotations(events_file: BIDSFile) -> list[dict[str, Any]]:
+def _load_events_tsv_as_annotations(
+    events_file: BIDSFile, *, measured_only: bool = False,
+) -> list[dict[str, Any]]:
     with events_file.ensure_loaded() as rows:
-        return [_events_tsv_row_to_annotation(row, events_file) for row in list(rows)]
+        return [
+            _events_tsv_row_to_annotation(row, events_file)
+            for row in rows
+            if not measured_only or _event_is_measured(row)
+        ]
+
+
+def _event_is_measured(row: Mapping[str, Any]) -> bool:
+    if "programmatic" not in row and "on_measured_signal" not in row:
+        return True
+    return (
+        str(row.get("programmatic", "")).strip().lower() == "false"
+        or str(row.get("on_measured_signal", "")).strip() in {"1", "1.0"}
+    )
 
 
 def _events_tsv_row_to_annotation(

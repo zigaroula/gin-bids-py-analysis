@@ -38,6 +38,8 @@ N_JOBS = 1
 SKIP_EXISTING = True
 
 PARAMS = TimeFrequencyParams(
+    method="fieldtrip",
+    transform_scope="epoch",  # Use "recording" to transform the native-rate run before slicing trials.
     anchor_event_codes=["11"],
     tmin_s=-1.5,
     tmax_s=2.0,

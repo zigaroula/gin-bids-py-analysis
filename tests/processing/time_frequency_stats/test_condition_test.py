@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 from scipy.stats import ttest_ind
 
 from bidsforge.bids.file import BIDSFile
@@ -109,3 +110,69 @@ def _make_group(tmp_path: Path, power: np.ndarray, labels: list[str]) -> BIDSFil
         primary=BIDSFile.from_path(tfr_path),
         secondaries=[BIDSFile.from_path(beh_path)],
     )
+
+
+def test_pool_trials_by_site_and_match_retained_anchors(tmp_path: Path) -> None:
+    files = []
+    for run, codes, kept, names, values in (
+        (1, [1, 2, 1, 2, 2], [0, 2, 3, 4], ["C1", "C2"], [8, 10, 2, 3]),
+        (2, [1, 1, 2, 2], [0, 1, 2, 3], ["C3", "C1"], [6, 9, 1, 4]),
+    ):
+        prefix = f"sub-01_task-test_run-{run}"
+        tfr_path = tmp_path / f"{prefix}_desc-tf_tfr.h5"
+        event_path = tmp_path / f"{prefix}_events.tsv"
+        event_path.write_text(
+            "onset\tduration\tcode\n" + "".join(f"{i}\t0\t{code}\n" for i, code in enumerate(codes)),
+            encoding="utf-8",
+        )
+        events = [
+            {"onset": float(i), "duration": 0, "type": "Stimulus", "description": f"S {code}", "sample": i * 100}
+            for i, code in enumerate(codes)
+        ]
+        result = TimeFrequencyProcessingResult(
+            source_group=BIDSFileGroup(primary=BIDSFile.from_path(tmp_path / f"{prefix}_ieeg.vhdr")),
+            power_db=np.broadcast_to(np.asarray(values)[:, None, None, None], (4, 2, 1, 1)),
+            baseline_db=np.zeros((4, 2, 1)),
+            trial_ids=list(map(str, kept)),
+            channel_names=names,
+            frequency_hz=np.array([5.0]),
+            time_s=np.array([0.0]),
+            events=events,
+            trial_anchors=[events[i] for i in kept],
+        )
+        write_hdf5_tree(tfr_path, result.to_output_tree())
+        files.extend([BIDSFile.from_path(tfr_path), BIDSFile.from_path(event_path)])
+
+    resolver = TableTrialResolver(
+        conditions=[
+            {"label": label, "when": {"column": "code", "op": "==", "value": code}}
+            for label, code in [("condition_a", "1"), ("condition_b", "2")]
+        ],
+        anchor_event_code_column="code", filter={"suffix": "events"},
+    )
+    group = BIDSFileGroup(primary=files[0], secondaries=files[1:])
+    with pytest.raises(ValueError, match="one TFR per recording"):
+        TimeFrequencyConditionTestProcessing(TimeFrequencyConditionTestParams(), resolver).process_group(group)
+    params = TimeFrequencyConditionTestParams(
+        run_aggregation="pooled_trials", min_trials_per_condition=3, n_permutations=3, permutation_seed=1,
+    )
+    result = TimeFrequencyConditionTestProcessing(params, resolver).process_group(group)
+    assert result.channel_names == ["C1", "C2", "C3"]
+    assert [trial.anchor_onset_s for trial in result.resolved_trials] == [0, 2, 3, 4, 0, 1, 2, 3]
+    assert result.condition_a_trial_count == result.condition_b_trial_count == 4
+    expected = ttest_ind([8, 10, 6, 9], [2, 3, 1, 4], equal_var=False)
+    np.testing.assert_allclose(result.contrast.t_values[0, 0, 0], expected.statistic)
+    assert np.isnan(result.contrast.t_values[1:]).all()
+    assert result.contrast.permuted_t_values.shape == (3, 3, 1, 1)
+
+    for output_format in ("hdf5", "matlab"):
+        writer = TimeFrequencyConditionTestWriter(
+            TimeFrequencyConditionTestWriterParams(bids_root=tmp_path, output_format=output_format)
+        )
+        path = writer.write(result)
+        assert path == writer.get_output_path(group)
+        assert "_run-" not in path.name
+        loaded = load_time_frequency_condition_test_result(path)
+        assert loaded.source_tfr_files == [str(files[i].path) for i in (0, 2)]
+        assert loaded.metadata["run_aggregation"] == "pooled_trials"
+        assert loaded.contrast.permuted_t_values.shape == (3, 3, 1, 1)

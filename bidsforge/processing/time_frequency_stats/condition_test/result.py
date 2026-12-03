@@ -82,6 +82,7 @@ class TimeFrequencyConditionTestResult(BaseTimeFrequencyStatsResult):
             tree["stats"]["grand_average"] = self.grand_average.to_output_dict()  # type: ignore[index]
         tree["meta"]["analysis_type"] = "time_frequency_condition_test"  # type: ignore[index]
         tree["meta"]["equal_var"] = bool(self.metadata.get("equal_var", False))  # type: ignore[index]
+        tree["meta"]["min_trials_per_condition"] = int(self.metadata.get("min_trials_per_condition", 2))  # type: ignore[index]
         tree["meta"]["compute_grand_average"] = bool(  # type: ignore[index]
             self.metadata.get("compute_grand_average", False)
         )

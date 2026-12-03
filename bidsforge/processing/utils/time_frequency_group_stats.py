@@ -32,6 +32,9 @@ def compute_one_sample_tf_maps(
     if arr.shape[0] == 0:
         empty = np.full((n_freqs, n_times), np.nan, dtype=np.float64)
         return empty.copy(), empty.copy(), empty.copy(), empty.copy()
+    if arr.shape[0] == 1:
+        empty = np.full((n_freqs, n_times), np.nan, dtype=np.float64)
+        return empty.copy(), empty.copy(), arr[0].copy(), empty.copy()
 
     stats = ttest_1samp(arr, popmean=0.0, axis=0, nan_policy="omit")
     with warnings.catch_warnings():

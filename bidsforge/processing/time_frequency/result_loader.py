@@ -44,6 +44,7 @@ def _load_from_hdf5(path: Path) -> TimeFrequencyProcessingResult:
             time_s=np.asarray(fh["axes/time_s"][:], dtype=np.float64),
             original_fs=float_scalar(dataset_or_none(fh, "meta/sampling_frequency_hz"), default=0.0),
             events=_load_hdf5_events(fh),
+            trial_anchors=_load_hdf5_events(fh, "trial_anchors"),
         )
 
 
@@ -55,17 +56,23 @@ def _load_from_matlab(path: Path) -> TimeFrequencyProcessingResult:
     meta = root.meta
     _require_matlab_schema(meta, path.name)
     raw_bids_path = mat_str(getattr(root.provenance, "raw_bids_path", None), default=str(path))
+    trial_ids = mat_str_list(getattr(root.axes, "trial_id", None))
+    channel_names = mat_str_list(getattr(root.axes, "channel", None))
+    frequencies = np.asarray(root.axes.frequency_hz, dtype=np.float64).ravel()
+    times = np.asarray(root.axes.time_s, dtype=np.float64).ravel()
+    baseline_shape = (len(trial_ids), len(channel_names), len(frequencies))
     return TimeFrequencyProcessingResult(
         source_group=BIDSFileGroup(primary=BIDSFile.from_path(raw_bids_path)),
         metadata=_load_matlab_metadata(meta),
-        power_db=np.asarray(root.data.power_db, dtype=np.float32),
-        baseline_db=np.asarray(root.data.baseline_db, dtype=np.float32),
-        trial_ids=mat_str_list(getattr(root.axes, "trial_id", None)),
-        channel_names=mat_str_list(getattr(root.axes, "channel", None)),
-        frequency_hz=np.asarray(root.axes.frequency_hz, dtype=np.float64).ravel(),
-        time_s=np.asarray(root.axes.time_s, dtype=np.float64).ravel(),
+        power_db=np.asarray(root.data.power_db, dtype=np.float32).reshape(*baseline_shape, len(times)),
+        baseline_db=np.asarray(root.data.baseline_db, dtype=np.float32).reshape(baseline_shape),
+        trial_ids=trial_ids,
+        channel_names=channel_names,
+        frequency_hz=frequencies,
+        time_s=times,
         original_fs=mat_float(getattr(meta, "sampling_frequency_hz", None), default=0.0),
         events=_load_matlab_events(getattr(root, "events", None)),
+        trial_anchors=_load_matlab_events(getattr(root, "trial_anchors", None)),
     )
 
 
@@ -80,24 +87,37 @@ def _load_hdf5_metadata(fh: h5py.File) -> dict[str, Any]:
                 if isinstance(value, bytes):
                     value = value.decode("utf-8")
                 metadata[key] = value
+            elif key == "baseline_window_s":
+                metadata[key] = np.asarray(node[:], dtype=np.float64).tolist()
     return metadata
 
 
 def _load_matlab_metadata(meta: object) -> dict[str, Any]:
     out: dict[str, Any] = {}
+    if hasattr(meta, "baseline_window_s"):
+        out["baseline_window_s"] = np.asarray(meta.baseline_window_s, dtype=np.float64).ravel().tolist()
     for key in (
         "apply_baseline",
         "dimension_order",
         "baseline_dimension_order",
         "time_frequency_method",
+        "transform_scope",
+        "morlet_n_cycles",
+        "computation_frequency_hz",
+        "power_reference",
+        "spectral_settings",
+        "montage_mode",
+        "bipolar_direction",
+        "bipolar_storage",
         "fieldtrip_polyorder",
         "fieldtrip_pad_s",
         "fieldtrip_padtype",
+        "fieldtrip_rounding",
         "fieldtrip_scaling",
     ):
         value = getattr(meta, key, None)
         if value is not None:
-            if key in {"fieldtrip_polyorder", "fieldtrip_pad_s"}:
+            if key in {"fieldtrip_polyorder", "fieldtrip_pad_s", "morlet_n_cycles", "computation_frequency_hz"}:
                 out[key] = mat_float(value, default=float("nan"))
             elif key in {"apply_baseline", "fieldtrip_scaling"}:
                 out[key] = bool(np.asarray(value).ravel()[0])
@@ -106,18 +126,22 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
     return out
 
 
-def _load_hdf5_events(fh: h5py.File) -> list[dict[str, Any]] | None:
-    if "events" not in fh:
+def _load_hdf5_events(fh: h5py.File, key: str = "events") -> list[dict[str, Any]] | None:
+    if key not in fh:
         return None
-    events_group = fh["events"]
+    events_group = fh[key]
     onsets = np.asarray(events_group["onset"][:], dtype=np.float64)
     durations = np.asarray(events_group["duration"][:], dtype=np.float64)
     types = decode_str_array(np.asarray(events_group["type"][:], dtype=object))
     descriptions = decode_str_array(np.asarray(events_group["description"][:], dtype=object))
-    return [
+    rows = [
         {"onset": float(o), "duration": float(d), "type": t, "description": desc}
         for o, d, t, desc in zip(onsets, durations, types, descriptions)
     ]
+    if "sample" in events_group:
+        for row, sample in zip(rows, events_group["sample"][:], strict=True):
+            row["sample"] = int(sample)
+    return rows
 
 
 def _load_matlab_events(events: object | None) -> list[dict[str, Any]] | None:
@@ -127,10 +151,14 @@ def _load_matlab_events(events: object | None) -> list[dict[str, Any]] | None:
     durations = np.asarray(getattr(events, "duration", []), dtype=np.float64).ravel()
     types = mat_str_list(getattr(events, "type", None))
     descriptions = mat_str_list(getattr(events, "description", None))
-    return [
+    rows = [
         {"onset": float(o), "duration": float(d), "type": t, "description": desc}
         for o, d, t, desc in zip(onsets, durations, types, descriptions)
     ]
+    if hasattr(events, "sample"):
+        for row, sample in zip(rows, np.asarray(events.sample).ravel(), strict=True):
+            row["sample"] = int(sample)
+    return rows
 
 
 def _require_hdf5_schema(fh: h5py.File, path_name: str) -> None:

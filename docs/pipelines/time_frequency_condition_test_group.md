@@ -19,7 +19,8 @@ differences and per-condition mean activity maps.
 3. Resolve ROI contributions from atlas metadata or manual channel maps.
 4. Extract the requested channel-level TF metric from each subject file.
 5. Apply inclusion thresholds by channel count and subject count.
-6. Compute the ROI mean/SEM and a group one-sample t-test vs zero at each frequency/time point.
+6. Select channel or subject contributions and compute the ROI mean/SEM and a
+   group one-sample t-test vs zero at each frequency/time point.
 7. Optionally apply 2-D TF cluster correction.
 8. Write group statistics under `derivatives/time_frequency_condition_test_group/`.
 
@@ -82,6 +83,7 @@ See `scripts/run_time_frequency_condition_test_group.py` for an editable runner.
 
 | Parameter | Default | Description |
 | --- | --- | --- |
+| `aggregation_unit` | `"channel"` | Use channel maps directly or give each subject one mean map within each ROI with `"subject"`. |
 | `primary_condition_metric` | `"t_values"` | Metric read from each subject file: `t_values`, `mean_difference`, `condition_a_mean`, or `condition_b_mean`. |
 | `p_value_correction_method` | `"none"` | `none`, `fdr_bh`, `bonferroni`, or `cluster_permutation`. |
 | `significance_alpha` | `0.05` | Threshold used for significance masks. |
@@ -124,6 +126,21 @@ TimeFrequencyConditionTestGroupParams(
 Subject identifiers are normalized in the same style as BIDS participant
 labels, so both `"01"` and `"sub-01"` point to subject `01`.
 
+## Equal Subject Weighting
+
+With `aggregation_unit="subject"`, each site contributes to its subject's ROI
+mean and each subject mean contributes equally to the group map at each valid
+cell. Use `run_aggregation="pooled_trials"` upstream to compute one Welch map
+per site across a subject's runs. A repeated site in a subject's ROI is rejected
+to prevent treating run-level t maps as separate sites. For Meta Insula parity,
+use identical ROI assignments and `primary_condition_metric="t_values"`.
+
+With a single subject, the pipeline writes the ROI mean and contribution counts.
+The group SEM, t and p are undefined. The datasets `data/valid_site_count` and
+`data/valid_unit_count` count finite channel maps and finite statistical units
+respectively at each frequency and time. The contribution labels refer to the
+chosen units, while the summary retains the original sites and their files.
+
 ## Cluster Correction
 
 Cluster correction is disabled by default. When
@@ -136,6 +153,9 @@ Cluster correction is disabled by default. When
   subject-level condition-test file;
 - `cluster_permutation_method="sign_flip"` is available for tests or exploratory
   use when subject-level permutations are absent.
+- Subject aggregation uses `sign_flip`. Each draw assigns one sign to the
+  subject's whole map within a ROI. Custom permutations are available for
+  channel-level `t_values`.
 
 ## Writer Parameters
 
@@ -176,7 +196,7 @@ Main groups in the HDF5/MAT output:
 
 Input files must agree on condition labels, frequency axis, time axis,
 `power_mode`, `time_selection`, `baseline_grand_average`, task, source `desc`,
-and selected metric. Use
+selected metric, and the stored TFR and run aggregation settings. Use
 `build_time_frequency_condition_test_compatible_groups` rather than manually
 batching files; it separates incompatible inputs into independent group runs.
 

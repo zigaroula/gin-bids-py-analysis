@@ -10,6 +10,17 @@ from bidsforge.processing.utils.events import coerce_annotation_events
 from bidsforge.processing.utils.serialization import OutputTree, compressed
 
 
+@dataclass(frozen=True)
+class TimeFrequencyGrid:
+    """Axes and spectral support for a computed TFR."""
+
+    time_s: np.ndarray
+    frequency_hz: np.ndarray
+    time_window_s: np.ndarray
+    smoothing_hz: np.ndarray
+    n_tapers: np.ndarray
+
+
 @dataclass
 class TimeFrequencyProcessingResult(BaseProcessingResult):
     power_db: np.ndarray = field(default_factory=lambda: np.empty((0, 0, 0, 0), dtype=np.float32))
@@ -20,6 +31,7 @@ class TimeFrequencyProcessingResult(BaseProcessingResult):
     time_s: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.float64))
     original_fs: float = 0.0
     events: list[dict[str, Any]] | None = None
+    trial_anchors: list[dict[str, Any]] | None = None
 
     def to_output_tree(self, *, pipeline_version: str = "unknown") -> OutputTree:
         meta: dict[str, object] = {
@@ -52,20 +64,24 @@ class TimeFrequencyProcessingResult(BaseProcessingResult):
             },
         }
         if self.events:
-            events = _normalize_events_for_output(self.events)
-            tree["events"] = {
-                "onset": np.asarray([event["onset"] for event in events], dtype=np.float64),
-                "duration": np.asarray(
-                    [event["duration"] for event in events],
-                    dtype=np.float64,
-                ),
-                "type": np.asarray([str(event["type"]) for event in events], dtype=object),
-                "description": np.asarray(
-                    [str(event["description"]) for event in events],
-                    dtype=object,
-                ),
+            tree["events"] = _event_columns(_normalize_events_for_output(self.events))
+        if self.trial_anchors is not None:
+            if len(self.trial_anchors) != self.power_db.shape[0]:
+                raise ValueError("trial_anchors must contain one entry per TFR trial.")
+            tree["trial_anchors"] = {
+                **_event_columns(self.trial_anchors),
+                "sample": np.asarray([event["sample"] for event in self.trial_anchors], dtype=np.int64),
             }
         return tree
+
+
+def _event_columns(events: list[dict[str, Any]]) -> dict[str, np.ndarray]:
+    return {
+        "onset": np.asarray([event["onset"] for event in events], dtype=np.float64),
+        "duration": np.asarray([event["duration"] for event in events], dtype=np.float64),
+        "type": np.asarray([event["type"] for event in events], dtype=object),
+        "description": np.asarray([event["description"] for event in events], dtype=object),
+    }
 
 
 def _normalize_events_for_output(events: Any) -> list[dict[str, Any]]:
