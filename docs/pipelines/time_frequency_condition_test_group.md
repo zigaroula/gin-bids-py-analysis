@@ -42,7 +42,7 @@ from bidsforge.processing.time_frequency_stats_group.condition_test import (
     build_time_frequency_condition_test_compatible_groups,
 )
 
-ds = BIDSDataset("D:/data/bids")
+ds = BIDSDataset("path/to/bids_dataset")
 files = ds.get_files(
     scope="time_frequency_condition_test",
     datatype="ieeg",
@@ -130,10 +130,10 @@ labels, so both `"01"` and `"sub-01"` point to subject `01`.
 
 With `aggregation_unit="subject"`, each site contributes to its subject's ROI
 mean and each subject mean contributes equally to the group map at each valid
-cell. Use `run_aggregation="pooled_trials"` upstream to compute one Welch map
-per site across a subject's runs. A repeated site in a subject's ROI is rejected
-to prevent treating run-level t maps as separate sites. For Meta Insula parity,
-use identical ROI assignments and `primary_condition_metric="t_values"`.
+cell. Use `run_aggregation="pooled_trials"` upstream to compute one contrast
+map per site across a subject's runs. A repeated site in a subject's ROI is
+rejected to prevent treating run-level maps as separate sites. To aggregate
+site-level t-statistics, use `primary_condition_metric="t_values"`.
 
 With a single subject, the pipeline writes the ROI mean and contribution counts.
 The group SEM, t and p are undefined. The datasets `data/valid_site_count` and

@@ -147,7 +147,7 @@ class ParamsPanel(QWidget):
 
         self._predictor_transform = QLineEdit()
         self._predictor_transform.setPlaceholderText(
-            '{"pleasant":{"scale":1,"offset":0},"unpleasant":{"scale":-1,"offset":0}}'
+            '{"condition_a":{"scale":1,"offset":0},"condition_b":{"scale":-1,"offset":0}}'
         )
         form.addRow("Predictor transform", self._predictor_transform)
 

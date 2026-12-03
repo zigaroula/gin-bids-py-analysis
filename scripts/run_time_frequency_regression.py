@@ -37,22 +37,24 @@ SKIP_EXISTING = True
 
 PARAMS = TimeFrequencyRegressionParams(
     anchor_event_codes=[],
-    time_window_s=(-1.0, 3.5),
+    time_window_s=None,
     time_selection="strict",
     power_mode="stored",
-    condition_a="pleasant",
-    condition_b="unpleasant",
-    predictor="rating_z",
+    condition_a="condition_a",
+    condition_b="condition_b",
+    predictor="predictor_value",
     predictor_zscore="none",
     p_value_correction_method="none",
 )
 
+# The example behavior table uses A and B in its condition column and a
+# numeric predictor_value column. Adapt these names to your dataset.
 RESOLVER = TableTrialResolver(
     conditions=[
-        {"label": "pleasant", "when": {"column": "pleasantness", "op": "==", "value": "1"}},
-        {"label": "unpleasant", "when": {"column": "pleasantness", "op": "==", "value": "2"}},
+        {"label": "condition_a", "when": {"column": "condition", "op": "==", "value": "A"}},
+        {"label": "condition_b", "when": {"column": "condition", "op": "==", "value": "B"}},
     ],
-    extract_columns=["pleasantness", "rating_z"],
+    extract_columns=["condition", "predictor_value"],
     filter={"suffix": "beh"},
 )
 

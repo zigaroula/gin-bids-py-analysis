@@ -104,7 +104,8 @@ settings, including `time_frequency_method`, `fieldtrip_polyorder`,
 `fieldtrip_scaling`. `sampling_frequency_hz` is the native rate and
 `computation_frequency_hz` is the effective calculation rate. The
 `trial_anchors` table associates every retained power row with its original
-event, onset and native sample. Raw dB values use the `V^2` power reference.
+event, onset and native sample. Raw power is expressed in dB relative to
+1 V². Add 120 dB to express the same raw power relative to 1 µV².
 
 ## FieldTrip on a Continuous Recording
 
@@ -122,38 +123,6 @@ segment of each channel. Compare epoch and recording scopes with
 `fieldtrip_polyorder=-1`, the same native rate and the same grid to isolate
 the effect of transforming the continuous signal. The saved derivative uses
 the same trial axes and baseline convention in both scopes.
-
-## PBLT Multi-taper Reference
-
-Use FieldTrip with `epoch_sampling_frequency_hz=512` and
-`fieldtrip_rounding="half_up"` to reproduce the Meta Insula time-frequency
-calculation. Match the bipoles and feedback codes and add 120 dB to BIDSForge
-raw power when comparing with Meta Insula values relative to 1 µV².
-For example, the following parameters select the reference gain and missed-gain
-feedback codes and two adjacent bipoles:
-
-```python
-params = TimeFrequencyParams(
-    method="fieldtrip",
-    epoch_sampling_frequency_hz=512,
-    fieldtrip_rounding="half_up",
-    events_source="events_tsv",
-    measured_events_only=True,
-    anchor_event_codes=["13", "18", "23", "28", "14", "19", "24", "29"],
-    tmin_s=-6,
-    tmax_s=3,
-    output_time_window_s=(-4, 2.5),
-    montage_mode="bipolar",
-    bipolar_direction="next_minus_previous",
-    bipolar_storage="next_minus_previous",
-    channels_for_montage=["X01", "X02", "X03"],
-    apply_baseline=False,
-)
-```
-
-Attach the matching `_events.tsv` as a secondary file. The PBLT configuration
-uses the `measured_only` rule and native event onsets aligned to the BIDS sample
-grid.
 
 ## Morlet on a Continuous Recording
 

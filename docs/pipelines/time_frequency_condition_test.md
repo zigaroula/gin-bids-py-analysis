@@ -37,10 +37,8 @@ trials from that run. `min_trials_per_condition` applies per channel,
 frequency and time cell. When generating subject permutations, pooled trials
 are shuffled within their own run. The derivative records all TFR sources.
 
-To match Meta Insula's PBLT Welch contrast, use `run_aggregation="pooled_trials"`,
-`power_mode="raw"`, `equal_var=False`, `min_trials_per_condition=3` and
-`p_value_correction_method="none"`. Resolve the two conditions directly from
-the matching `events.tsv` code column. The sign of the statistic follows A − B.
+`equal_var=False` selects Welch's t-test. Use `power_mode="raw"` to test
+power in dB before baseline correction. The sign of the statistic follows A − B.
 
 ## Downstream Group Analysis
 

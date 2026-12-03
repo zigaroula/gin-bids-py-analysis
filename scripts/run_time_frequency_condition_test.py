@@ -39,39 +39,26 @@ N_JOBS = 1
 SKIP_EXISTING = True
 
 PARAMS = TimeFrequencyConditionTestParams(
+    run_aggregation="recording",  # Use "pooled_trials" to combine compatible runs.
     anchor_event_codes=[],
     time_window_s=(-1.5, 2.0),
     time_selection="strict",
     power_mode="stored",
-    condition_a="switch_hit",
-    condition_b="nonswitch_hit",
+    condition_a="condition_a",
+    condition_b="condition_b",
     equal_var=False,
     compute_grand_average=False,
     p_value_correction_method="none",
 )
 
+# The example behavior table uses A and B in its condition column. Adapt these
+# rules and the secondary-file filters to match your own trial table.
 RESOLVER = TableTrialResolver(
     conditions=[
-        {
-            "label": "switch_hit",
-            "when": {
-                "all": [
-                    {"column": "condition", "op": "==", "value": "sw"},
-                    {"column": "response", "op": "==", "value": "1"},
-                ],
-            },
-        },
-        {
-            "label": "nonswitch_hit",
-            "when": {
-                "all": [
-                    {"column": "condition", "op": "!=", "value": "sw"},
-                    {"column": "response", "op": "==", "value": "1"},
-                ],
-            },
-        },
+        {"label": "condition_a", "when": {"column": "condition", "op": "==", "value": "A"}},
+        {"label": "condition_b", "when": {"column": "condition", "op": "==", "value": "B"}},
     ],
-    extract_columns=["condition", "response"],
+    extract_columns=["condition"],
     filter={"suffix": "beh"},
 )
 
