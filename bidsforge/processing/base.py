@@ -259,7 +259,7 @@ class BaseProcessingWriter(ABC):
             "Version": pkg_version,
         }
         if processing_params is not None:
-            generated_by["Parameters"] = processing_params.model_dump()
+            generated_by["Parameters"] = processing_params.model_dump(mode="json")
 
         description = {
             "Name": self.params.pipeline_label,

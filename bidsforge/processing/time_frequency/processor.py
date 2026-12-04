@@ -67,12 +67,13 @@ class TimeFrequencyProcessing(BaseProcessing):
                 experiment_end_event_code=self.params.experiment_end_event_code,
                 raw_annotations=exact_event_records,
                 event_sample_shift_samples=self.params.event_sample_shift_samples,
+                prefer_native_samples=True,
             )
             if exact_event_records is None and raw.first_samp:
                 anchor_samples = anchor_samples - raw.first_samp
                 anchor_events = [
-                    replace(event, onset_s=event.onset_s - raw.first_samp / fs)
-                    for event in anchor_events
+                    replace(event, onset_s=(int(sample) - self.params.event_sample_shift_samples) / fs)
+                    for event, sample in zip(anchor_events, anchor_samples, strict=True)
                 ]
             _, channel_names = select_channels_for_montage(
                 np.empty((len(raw.ch_names), 0)),
@@ -206,6 +207,7 @@ class TimeFrequencyProcessing(BaseProcessing):
                 "events_source_requested": self.params.events_source,
                 "events_source_resolved": resolved_events.source_resolved,
                 "events_onset_precision": resolved_events.onset_precision,
+                "prefer_native_samples": True,
                 "event_sample_shift_samples": int(self.params.event_sample_shift_samples),
                 "pyfftw_available": bool(_PYFFTW_AVAILABLE),
             },

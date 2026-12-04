@@ -42,14 +42,16 @@ just one run. Input files in a group must come from the same BIDS dataset.
 ## Assigning conditions
 
 - **Codes.** Supply disjoint `codes_a` and `codes_b` as above. A trial with an
-  unselected or missing code has an exclusion reason in the audit.
+  unselected or missing code has an exclusion reason in the audit. Repeated
+  native anchors for a selected code require an explicit trial correspondence.
 - **BIDS tables.** Replace the code lists with `resolver=TableTrialResolver(...)`
   from `bidsforge.processing.utils.trial_resolver` and pass the tables as
   secondaries. Set its condition rules and column names to match the tables.
   The processor matches separately for each recording. It requires unique
   native keys for matching, a unique compatible onset within the resolver's
   tolerance, and a shared trial ID when joining separate event and label
-  tables. Trials with an unresolved or ambiguous match remain in the audit.
+  tables. A trial can have several event rows. The onset and code resolve the
+  anchor within its acquisition. Trials with an unresolved or ambiguous match remain in the audit.
 - **Established labels.** Use `label_column="column_name"` for an existing,
   verified per-trial condition label in the measure file. Values must agree
   across rows for the same trial.
@@ -62,6 +64,9 @@ the original trial IDs in `source_trials`. For legacy inputs provide
 Use dataset-relative source paths such as `derivatives/pipeline/sub-01/...`.
 Mappings supplement missing anchors, disambiguate duplicated native keys and
 must agree with already unique recorded keys.
+Earlier TFRs computed TSV anchor samples by rounding the onset. If this gives
+a different sample from the original events table, regenerate the TFR and its
+band measures before combining them with Welch-derived measures.
 For multi-run pooling of local sites use `site_correspondence=Path(...)`
 with TSV columns `recording_id`, `site_id` (input) and `canonical_site_id`.
 
@@ -75,6 +80,7 @@ sampled windows. The audit filename is stored in `audit_file`. Use a separate
 same set of input files.
 
 Each result row identifies a group, site, contrast, measure and window.
+Recording-level results also include `recording_id` for anatomical joins.
 `n_a` and `n_b` count finite observations with status `ok`. The two
 `n_invalid_*` columns count assigned observations removed from each side,
 and `n_unassigned` counts observations excluded during condition assignment.

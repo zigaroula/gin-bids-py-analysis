@@ -17,8 +17,10 @@ from bidsforge.processing.trial_measure_contrasts.stats import correct_families
 
 def source(root, *, run=1, name="power", measure="alpha", windows=("post",), sites=("X",),
            values=(4, 5, 6, 1, 2, 3), codes=("1", "1", "1", "2", "2", "2"),
-           offset=0, legacy=False, ambiguous=False, invalid=(), hz=10, unit="s", kind="trial"):
-    recording = f"sub-01/ieeg/sub-01_task-test_run-{run}_ieeg.vhdr"
+           offset=0, legacy=False, ambiguous=False, invalid=(), hz=10, unit="s", kind="trial",
+           acquisition=None, implantation=None):
+    acq = f"_acq-{acquisition}" if acquisition else ""
+    recording = f"sub-01/ieeg/sub-01_task-test{acq}_run-{run}_ieeg.vhdr"
     path = root / "derivatives" / name / recording.replace("_ieeg.vhdr", "_measures.h5")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = [dict(recording_id=recording, trial_id=str(i+offset), anchor_sample=None if legacy else i*100,
@@ -30,6 +32,8 @@ def source(root, *, run=1, name="power", measure="alpha", windows=("post",), sit
     meta = dict(measure_catalog={measure: dict(unit=unit, frequency_hz=[hz])},
                 window_catalog={w: dict(start_s=0, stop_s=i + 1, closed="both", time_s=[0, i+1])
                                 for i, w in enumerate(windows)})
+    if implantation is not None:
+        meta["implantation_id"] = implantation
     with h5py.File(path, "w") as f:
         f.create_dataset("meta/settings", data=json.dumps(meta))
         table = f.create_group("trial_measures")
@@ -61,6 +65,7 @@ def test_oriented_statistics_and_roundtrip(tmp_path):
     path = writer.write(result)
     assert path == writer.get_output_path(result.source_group)
     written = pd.read_csv(path, sep="\t")
+    assert written.recording_id.equals(written.group_id)
     assert written.loc[written.testable, "site_id"].nunique() == 1
     assert written.family_id.nunique() == 2 and written.family_size.tolist() == [1, 1]
     meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
@@ -207,3 +212,152 @@ def test_threshold_and_parameter_validation(tmp_path):
         TrialMeasureContrastsParams(contrasts=[contrast()], test="welch", min_per_condition=1)
     with pytest.raises(ValueError, match="disjoint"):
         TrialMeasureContrastsParams(contrasts=[contrast(codes_a=["2"])])
+
+
+def behavioral_contrast():
+    return contrast(codes_a=[], codes_b=[], resolver=dict(
+        conditions=[dict(label=k, when=dict(column="label", op="==", value=k)) for k in ("A", "B")],
+        trial_id_column="trial_id", anchor_onset_column="onset", anchor_event_code_column="code",
+    ))
+
+
+def test_behavior_is_scoped_to_acquisition_in_files_and_rows(tmp_path):
+    a = source(tmp_path, acquisition="a")
+    b = source(tmp_path, acquisition="b")
+    table_b = tmp_path / "sub-01_task-test_acq-b_run-1_beh.tsv"
+    table_b.write_text("onset\tcode\tlabel\tdirection\n0\t1\tB\tleft\n")
+    inherited = tmp_path / "task-test_beh.tsv"
+    inherited.write_text("onset\tcode\tlabel\tacquisition\n0\t1\tA\ta\n")
+    params = [behavioral_contrast()]
+    only_b = process(a, BIDSFile.from_path(table_b), contrasts=params)
+    assert only_b.audit.condition.isna().all()
+    result = process(a, b, BIDSFile.from_path(table_b), BIDSFile.from_path(inherited), contrasts=params)
+    assigned = result.audit.dropna(subset=["condition"]).sort_values("recording_id")
+    assert assigned.condition.tolist() == ["A", "B"]
+    assert assigned.anchor_sample.tolist() == [0, 0]
+
+
+def test_code_contrast_rejects_repeated_native_anchor_in_one_file(tmp_path):
+    file = source(tmp_path)
+    with h5py.File(file.path, "r+") as h:
+        h["trial_measures/anchor_sample"][1] = 0
+        h["trial_measures/anchor_onset_s"][1] = 0
+    with pytest.raises(ValueError, match="Duplicate native anchor"):
+        process(file)
+
+
+def test_legacy_and_current_site_keys_pool_within_implantation(tmp_path):
+    def key(implant):
+        return json.dumps(["01", implant, "mono", "A1"], separators=(",", ":"))
+
+    old = source(tmp_path, run=1, sites=[key(None)], implantation="one")
+    new = source(tmp_path, run=2, sites=[key("one")], implantation="one")
+    other = source(tmp_path, run=3, sites=[key(None)], implantation="two")
+    results = process(old, new, other, level="pooled_trials").contrasts
+    assert list(results[["site_id", "n_a", "n_b"]].itertuples(index=False, name=None)) == [
+        (key("one"), 6, 6), (key("two"), 3, 3),
+    ]
+
+
+def test_cross_producer_onsets_allow_roundoff_and_reject_conflicts(tmp_path):
+    a = source(tmp_path)
+    b = source(tmp_path, name="spectral", measure="exponent", offset=10)
+    c = contrast(measures=["alpha", "exponent"])
+    for file, onset in ((a, 60 / 1000 - 40 / 1000), (b, 20 / 1000)):
+        with h5py.File(file.path, "r+") as h:
+            h["trial_measures/anchor_sample"][0] = 20
+            h["trial_measures/anchor_onset_s"][0] = onset
+    result = process(a, b, contrasts=[c])
+    assert len(result.audit) == 6 and result.contrasts.n_a.tolist() == [3, 3]
+    with h5py.File(b.path, "r+") as h:
+        h["trial_measures/anchor_onset_s"][0] = 0.021
+    with pytest.raises(ValueError, match="disagree"):
+        process(a, b, contrasts=[c])
+
+
+def test_tsv_and_sample_quantized_producers_use_exact_onset(tmp_path):
+    a = source(tmp_path, name="spectral", measure="exponent")
+    b = source(tmp_path, offset=10)
+    for file, onset, settings in (
+        (a, 0.023, {"events_onset_precision": "exact_time"}),
+        (b, 12/512, {"source_settings": {"events_onset_precision": "sample_quantized"}}),
+    ):
+        with h5py.File(file.path, "r+") as h:
+            meta = json.loads(h["meta/settings"].asstr()[()])
+            meta.update(settings, native_sampling_frequency_hz=512)
+            h["meta/settings"][()] = json.dumps(meta)
+            h["trial_measures/anchor_sample"][0] = 12
+            h["trial_measures/anchor_onset_s"][0] = onset
+    c = contrast(measures=["alpha", "exponent"])
+    result = process(b, a, contrasts=[c])
+    assert len(result.audit) == 6 and result.audit.anchor_onset_s.iloc[0] == 0.023
+    with h5py.File(b.path, "r+") as h:
+        # A legacy TFR extracted at the rounded onset cannot recover the
+        # samples that would have been used at a conflicting TSV centre.
+        meta["source_tfr"] = "derivatives/time_frequency/sub-01/sub-01_tfr.h5"
+        meta["source_settings"]["events_onset_precision"] = "exact_time"
+        h["meta/settings"][()] = json.dumps(meta)
+        h["trial_measures/anchor_onset_s"][0] = 0.023
+    with h5py.File(a.path, "r+") as h:
+        h["trial_measures/anchor_sample"][0] = 20
+    with pytest.raises(ValueError, match="regenerate the TFR"):
+        process(b, a, contrasts=[c])
+
+
+def test_separate_behavior_table_joins_only_unique_matching_events(tmp_path):
+    measures = source(tmp_path)
+    events = tmp_path / "sub-01_task-test_run-1_events.tsv"
+    events.write_text("trial_id\tonset\tcode\n0\t0\t1\n0\t0.2\t9\n1\t1\t1\n1\t1\t9\n")
+    behavior = tmp_path / "sub-01_task-test_run-1_beh.tsv"
+    behavior.write_text("trial_id\tlabel\n0\tA\n1\tB\n")
+    def audit():
+        return process(measures, BIDSFile.from_path(events), BIDSFile.from_path(behavior),
+                       contrasts=[behavioral_contrast()]).audit
+
+    assert audit().condition.dropna().tolist() == ["A", "B"]
+    with events.open("a") as stream:
+        stream.write("1\t1\t1\n")
+    with behavior.open("a") as stream:
+        stream.write("0\tB\n")
+    ambiguous = audit()
+    assert ambiguous.condition.isna().all()
+    assert ambiguous.exclusion_reason.eq("ambiguous_anchor_match").sum() == 2
+
+
+def test_adding_a_contrast_on_another_anchor_preserves_assignments(tmp_path):
+    a = source(tmp_path, values=[4, 5], codes=["1", "1"])
+    b = source(tmp_path, name="spectral", measure="exponent", values=[3, 4], codes=["9", "9"])
+    events = tmp_path / "sub-01_task-test_run-1_events.tsv"
+    events.write_text("trial_id\tonset\tcode\n0\t0\t1\n0\t0\t9\n1\t1\t1\n1\t1\t9\n")
+    labels = tmp_path / "sub-01_task-test_run-1_beh.tsv"
+    labels.write_text("trial_id\tlabel\n0\tA\n1\tB\n")
+    tables = [BIDSFile.from_path(path) for path in (events, labels)]
+    c1 = behavioral_contrast()
+    c2 = dict(c1, name="second", measures=["exponent"])
+    standalone = process(a, *tables, contrasts=[c1])
+    both = process(a, b, *tables, contrasts=[c1, c2])
+    for name in (c1["name"], c2["name"]):
+        assert both.audit.loc[both.audit.contrast.eq(name), "condition"].tolist() == ["A", "B"]
+    subset = both.contrasts[both.contrasts.contrast.eq(c1["name"])]
+    pd.testing.assert_frame_equal(subset, standalone.contrasts)
+
+
+def test_run_serializes_and_applies_both_correspondences(tmp_path):
+    file = source(tmp_path, legacy=True, ambiguous=True)
+    recording = "sub-01/ieeg/sub-01_task-test_run-1_ieeg.vhdr"
+    trial_map = tmp_path / "anchors.tsv"
+    pd.DataFrame(dict(recording_id=recording, source=file.path.relative_to(tmp_path).as_posix(),
+                      trial_id=range(6), anchor_sample=np.arange(6)*100,
+                      anchor_code=["1"]*3 + ["2"]*3)).to_csv(trial_map, sep="\t", index=False)
+    site_map = tmp_path / "sites.tsv"
+    site_map.write_text(f"recording_id\tsite_id\tcanonical_site_id\n{recording}\tX\tcanonical\n")
+    params = TrialMeasureContrastsParams(contrasts=[contrast()], trial_correspondence=trial_map,
+                                         site_correspondence=site_map)
+    writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=tmp_path))
+    [path] = TrialMeasureContrastsProcessing(params).run([file], writer)
+    row = pd.read_csv(path, sep="\t").iloc[0]
+    assert (row.site_id, row.n_a, row.n_b) == ("canonical", 3, 3)
+    metadata = tmp_path / "derivatives" / writer.params.pipeline_label / "dataset_description.json"
+    saved = json.loads(metadata.read_text())["GeneratedBy"][0]["Parameters"]
+    assert saved["trial_correspondence"] == str(trial_map)
+    assert saved["site_correspondence"] == str(site_map)

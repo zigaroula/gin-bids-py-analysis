@@ -81,9 +81,16 @@ class SiteAnnotations:
         selected = selected.loc[selected.status.ne("ambiguous_identity")].set_index("site_id").add_prefix("annotation_")
         mapping = self.channel_sites.loc[self.channel_sites.identity_status.eq("resolved"),
                                          ["recording_id", "source_site_id", "site_id"]].drop_duplicates()
-        if "recording_id" in measurements:
+        recording = measurements.get("recording_id")
+        if recording is None and "group_id" in measurements:
+            # Earlier recording-level contrast TSVs only stored the relative
+            # BIDS recording path in group_id. Pooled group IDs are JSON arrays.
+            groups = measurements.group_id
+            if groups.astype("string").str.match(r"^sub-[^/]+/", na=False).all():
+                recording = groups
+        if recording is not None:
             scope = ["recording_id", "source_site_id"]
-            lookup = pd.MultiIndex.from_arrays([measurements.recording_id, measurements.site_id], names=scope)
+            lookup = pd.MultiIndex.from_arrays([recording, measurements.site_id], names=scope)
         else:
             scope = ["source_site_id"]
             lookup = measurements.site_id

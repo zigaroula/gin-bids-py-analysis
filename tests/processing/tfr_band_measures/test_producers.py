@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 
 from bidsforge.bids.file import BIDSFile
+from bidsforge.bids.file_group import BIDSFileGroup
+from bidsforge.processing.welch_psd import WelchPSDParams, WelchPSDProcessing
 from bidsforge.processing.time_frequency import (
     TimeFrequencyParams, TimeFrequencyProcessing, TimeFrequencyProcessingWriter, TimeFrequencyWriterParams,
 )
@@ -61,3 +63,27 @@ def test_real_estimator_to_derivative(tmp_path, method, fmt, windows):
             load_trial_measures(writer.write(duplicate), require_anchor_keys=True)
     else:
         assert result.trial_measures is None
+
+
+def test_tfr_and_welch_use_same_native_tsv_anchor(tmp_path):
+    fs = 512
+    raw = mne.io.RawArray(np.random.default_rng(42).normal(size=(1, 1200)),
+                          mne.create_info(["A1"], fs, ["seeg"]), first_samp=40, verbose=False)
+    path = tmp_path / "sub-01" / "ieeg" / "sub-01_task-test_ieeg.fif"
+    events = BIDSFile.from_path(path.with_name("sub-01_task-test_events.tsv"))
+    events.attach_data([dict(code="7", onset="0.023", sample="20", duration=0),
+                        dict(code="7", onset="1", sample="n/a", duration=0)])
+    group = BIDSFileGroup(BIDSFile.from_path(path).attach_data(raw), [events])
+    options = dict(anchor_event_codes=["7"], events_source="events_tsv", montage_mode="mono")
+    welch = WelchPSDProcessing(WelchPSDParams(**options, observation_kind="trial",
+                               windows=[dict(name="post", start_s=0, stop_s=1)])).process_group(group)
+    tfr = TimeFrequencyProcessing(TimeFrequencyParams(**options, method="morlet", tmin_s=0, tmax_s=1,
+        event_sample_shift_samples=1, frequency_start_hz=8, frequency_exponent_step=1,
+        frequency_exponent_max=1, morlet_n_cycles=3, baseline_window_s=(0, .2)), verbose=False).process_group(group)
+    assert [row["sample"] for row in tfr.trial_anchors] == [21, 513]
+    stored = TimeFrequencyProcessingWriter(TimeFrequencyWriterParams(bids_root=tmp_path)).write(tfr)
+    result = TFRBandMeasuresProcessing(TFRBandMeasuresParams(
+        bands=[dict(name="test", fmin_hz=8, fmax_hz=16)])).process_file(BIDSFile.from_path(stored))
+    for column in ("anchor_sample", "anchor_code", "anchor_onset_s"):
+        assert result.trials[column].tolist() == welch.observations[column].tolist()
+    assert result.trials.anchor_sample.tolist() == [20, 512]

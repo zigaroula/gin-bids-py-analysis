@@ -13,6 +13,11 @@ DEFAULT_ENTITY_ALIAS_GROUPS: tuple[EntityAliasGroup, ...] = (
     ("run",),
 )
 
+TRIAL_TABLE_SCOPE = DEFAULT_ENTITY_ALIAS_GROUPS + (("acq", "acquisition"),)
+RECORDING_FILE_SCOPE = TRIAL_TABLE_SCOPE + (
+    ("rec", "reconstruction"), ("dir", "direction"), ("split",), ("recording",), ("proc", "processing"),
+)
+
 _DEFAULT_IGNORED_SPECIFICITY_ENTITIES = frozenset(
     {"suffix", "extension", "datatype", "scope"}
 )
@@ -40,6 +45,22 @@ def entity_value(entities: Mapping[str, Any], aliases: Sequence[str]) -> str | N
         if value is not None:
             return value
     return None
+
+
+def recording_table_matches(recording: Mapping[str, Any], table: Mapping[str, Any], *,
+                            alias_groups: Sequence[Sequence[str]] = RECORDING_FILE_SCOPE) -> bool:
+    """Every explicit recording identifier on the table must match; omitted ones are inherited."""
+    for aliases in alias_groups:
+        value = entity_value(table, aliases)
+        if value is None:
+            continue
+        expected = entity_value(recording, aliases)
+        if aliases[0] in {"run", "split"} and expected and value.isdecimal() and expected.isdecimal():
+            if int(value) == int(expected):
+                continue
+        if value != expected:
+            return False
+    return True
 
 
 def entity_match_score(

@@ -27,8 +27,21 @@ def _trial_axis(local, contrast):
     cols = ["trial_key", "anchor_sample", "anchor_code", "anchor_onset_s"]
     if contrast.label_column and contrast.label_column not in cols:
         cols.append(contrast.label_column)
+    # A sample-quantized timestamp can differ from the original TSV onset by
+    # half a sample. Prefer the exact timestamp when the native key agrees.
+    exact_onset = local.anchor_onset_s.where(local._onset_precision.eq("exact_time"))
+    exact_onset = exact_onset.groupby(local.trial_key).transform("first")
+    fs = local._native_fs.where(local._native_fs.gt(0))
+    quantized = (local._onset_precision.eq("sample_quantized") &
+                 local.anchor_onset_s.sub(local.anchor_sample / fs).abs().le(1e-9) &
+                 local.anchor_onset_s.sub(exact_onset).abs().le(0.5 / fs + 1e-9))
+    local = local.assign(anchor_onset_s=local.anchor_onset_s.mask(quantized.fillna(False), exact_onset))
     grouped = local.groupby("trial_key", sort=False)
-    if grouped[cols[1:]].nunique().gt(1).any().any():
+    exact = [col for col in cols[1:] if col != "anchor_onset_s"]
+    # Native sample/code identify the trial. Computing its onset via first_samp
+    # can introduce sub-nanosecond roundoff between producers.
+    onset_range = grouped.anchor_onset_s.max() - grouped.anchor_onset_s.min()
+    if grouped[exact].nunique().gt(1).any().any() or onset_range.gt(1e-9).any():
         raise ValueError("Producer anchors or stored labels disagree for the same trial.")
     axis = grouped[cols[1:]].first().reset_index()
     if contrast.label_column:
@@ -66,6 +79,10 @@ def assign_trials(local, contrast, raw_group):
         axis.loc[accepted, "condition"] = labels[accepted]
         axis.loc[labels.isna() | labels.eq(""), "exclusion_reason"] = "missing_label"
     else:
+        selected = axis.anchor_code.isin(contrast.codes_a + contrast.codes_b)
+        known = axis.loc[selected & axis.anchor_sample.notna()]
+        if known.duplicated(["anchor_sample", "anchor_code"]).any():
+            raise ValueError("Duplicate native anchor in code-based contrast; provide a trial correspondence.")
         axis.loc[axis.anchor_code.isin(contrast.codes_a), "condition"] = contrast.condition_a
         axis.loc[axis.anchor_code.isin(contrast.codes_b), "condition"] = contrast.condition_b
         axis.loc[axis.anchor_code.eq(""), "exclusion_reason"] = "missing_anchor_code"
@@ -90,8 +107,10 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
         rows, audits = [], []
         for contrast in params.contrasts:
             selected = frame.loc[frame.measure_id.isin(contrast.measures) & frame.window_id.isin(contrast.windows)]
+            keys = ["recording_id", "trial_key"]
+            contrast_trials = local.merge(selected[keys].drop_duplicates(), on=keys, validate="many_to_one")
             assignments = []
-            for recording, trials in local.groupby("recording_id", sort=False):
+            for recording, trials in contrast_trials.groupby("recording_id", sort=False):
                 raw = BIDSFile.from_path(root / recording)
                 audit = assign_trials(trials, contrast, BIDSFileGroup(raw, tables))
                 audit["recording_id"] = recording
@@ -99,7 +118,6 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
                 assignments.append(audit)
             audit = pd.concat(assignments, ignore_index=True)
             audits.append(audit)
-            keys = ["recording_id", "trial_key"]
             selected = selected.merge(audit[keys + ["condition"]], on=keys, validate="many_to_one")
             cells = selected.groupby(["group_id", *CELL], sort=False)
             empty = selected.iloc[:0]
@@ -115,7 +133,10 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
                         parameters=params.model_dump(mode="json"), recording_groups=groups,
                         resolver_tables=[source_name(f.path) for f in tables], resolver_matching="unique_onset",
                         row_key=["group_id", "site_id", "contrast", "measure_id", "window_id"])
+        contrasts = correct_families(pd.DataFrame(rows), params)
+        if params.level == "recording":
+            contrasts["recording_id"] = contrasts.group_id
         return TrialMeasureContrastsResult(
-            source_group=group, metadata=metadata, contrasts=correct_families(pd.DataFrame(rows), params),
+            source_group=group, metadata=metadata, contrasts=contrasts,
             audit=pd.concat(audits, ignore_index=True).rename(columns={"trial_key": "trial_id"}),
         )

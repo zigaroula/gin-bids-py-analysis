@@ -7,7 +7,9 @@ import scipy
 
 from bidsforge.bids.helpers import parse_entities
 from bidsforge.processing.base import BaseProcessing
-from bidsforge.processing.tfr_band_measures.identity import electrical_sites, relative_bids_path
+from bidsforge.processing.tfr_band_measures.identity import (
+    electrical_sites, relative_bids_path, relative_recording_table_path,
+)
 from bidsforge.processing.utils.channels import build_montage_with_contacts, select_channels_for_montage
 from bidsforge.processing.utils.epoching import extract_anchor_events_with_mne
 from bidsforge.processing.utils.input_events import resolve_input_events
@@ -29,7 +31,7 @@ def _observations(raw, group, params, fs):
         source = resolve_input_events(group, raw, params.events_source, measured_only=params.measured_events_only)
         provenance = source.metadata()
         if source.event_file:
-            provenance["events_file"] = relative_bids_path(source.event_file, derivative=False)
+            provenance["events_file"] = relative_recording_table_path(source.event_file, group.primary.path)
         exact = source.onset_precision == "exact_time"
         events, samples = extract_anchor_events_with_mne(
             raw, anchor_codes=codes, raw_annotations=source.events if exact else None,

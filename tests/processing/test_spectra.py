@@ -65,6 +65,25 @@ def test_welch_density_timing_and_native_sample(tmp_path):
         WelchPSDParams(overlap_fraction=1)
 
 
+def test_inherited_welch_tables_keep_dataset_relative_provenance(tmp_path):
+    group, _ = recording(tmp_path, np.ones((2, 1024)))
+    events = BIDSFile.from_path(tmp_path / "task-test_events.tsv")
+    events.attach_data([dict(code="7", onset="0.5", duration="0")])
+    channels = BIDSFile.from_path(tmp_path / "task-test_channels.tsv")
+    channels.attach_data([dict(name="A2", type="SEEG")])
+    # More specific tables for a different acquisition must never be selected.
+    prefix = "sub-01_task-test_acq-other_run-1"
+    group.secondaries = [events, channels, BIDSFile.from_path(group.primary.path.with_name(prefix + "_events.tsv")),
+                         BIDSFile.from_path(group.primary.path.with_name(prefix + "_channels.tsv"))]
+    r = psd(group, observation_kind="trial", anchor_event_codes=["7"],
+            windows=[dict(name="post", start_s=0, stop_s=1)])
+    assert r.metadata["events_file"] == "task-test_events.tsv"
+    assert r.metadata["channels_file"] == "task-test_channels.tsv"
+    assert r.sites.channel_name.tolist() == ["A2"]
+    assert r.observations.anchor_sample.tolist() == [256]
+    assert r.n_segments.tolist() == [[1]]
+
+
 def test_discontinuities_restart_and_apply_per_contact(tmp_path):
     group, raw = recording(tmp_path, np.random.default_rng(42).normal(size=(3, 32)), fs=8, first_samp=8)
     raw.set_annotations(mne.Annotations([1, 2], [0, 0.5], ["EDGE boundary", "BAD artifact"],

@@ -136,6 +136,8 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
         "morlet_n_cycles",
         "computation_frequency_hz",
         "event_sample_shift_samples",
+        "events_onset_precision",
+        "prefer_native_samples",
         "time_decimation",
         "power_reference",
         "spectral_settings",
@@ -155,7 +157,7 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
                 out[key] = mat_float(value, default=float("nan"))
             elif key in {"apply_baseline", "event_sample_shift_samples", "time_decimation"}:
                 out[key] = np.asarray(value).item()
-            elif key == "fieldtrip_scaling":
+            elif key in {"fieldtrip_scaling", "prefer_native_samples"}:
                 out[key] = bool(np.asarray(value).ravel()[0])
             else:
                 out[key] = mat_str(value, default="")

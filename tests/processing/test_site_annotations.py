@@ -206,6 +206,10 @@ def test_stored_channel_axes_and_implant_scope(tmp_path):
     kwargs = dict(method_id="m", version="1", space="MNI")
     frame = pd.DataFrame(dict(recording_id=[a.recording_id[0] for a in axes], site_id=source_key))
     assert result.join(frame, **kwargs).annotation_site_id.tolist() == [a.site_id[0] for a in axes]
+    legacy_contrasts = frame.rename(columns={"recording_id": "group_id"}).assign(effect=[2., 4.])
+    joined = result.join(legacy_contrasts, **kwargs)
+    assert joined.annotation_site_id.tolist() == [a.site_id[0] for a in axes]
+    pd.testing.assert_frame_equal(joined[legacy_contrasts.columns], legacy_contrasts)
     with pytest.raises(ValueError, match="conflicting anatomical identities"):
         result.join(frame.drop(columns="recording_id"), **kwargs)
 

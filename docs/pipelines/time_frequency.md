@@ -64,6 +64,9 @@ writing. The default is `apply_baseline=True`.
   calculation. The convolution still uses the full epoch.
 - `measured_events_only=False`: with `events_source="events_tsv"`, use the
   measured-event indicators from the TSV when enabled.
+- For TSV anchors, the native `sample` sets the extraction centre before
+  `event_sample_shift_samples` is applied. A missing sample falls back to the
+  nearest sample to `onset`. The stored onset retains the original event time.
 - `fieldtrip_polyorder=0`: demean each trial and channel in epoch scope or each
   valid segment and channel in recording scope. A negative value disables the fit.
 - `fieldtrip_pad_s=None`: use epoch duration as the FFT pad length, matching

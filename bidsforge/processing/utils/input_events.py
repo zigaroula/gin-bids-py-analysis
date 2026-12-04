@@ -8,7 +8,7 @@ from typing import Any, Literal, Mapping
 
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
-from bidsforge.bids.matching import entities_compatible
+from bidsforge.bids.matching import recording_table_matches
 
 
 EventSource = Literal["annotations", "events_tsv", "auto"]
@@ -101,7 +101,7 @@ def _matching_events_tsv(
         for file in group.secondaries
         if file.suffix == "events"
         and str(file.extension or "").lower() == ".tsv"
-        and entities_compatible(primary_file.entities, file.entities)
+        and recording_table_matches(primary_file.entities, file.entities)
     ]
 
     if not candidates:

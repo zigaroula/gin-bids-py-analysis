@@ -8,7 +8,7 @@ import pandas as pd
 
 from bidsforge.bids.helpers import parse_entities
 from bidsforge.processing.tfr_band_measures import load_trial_measures
-from bidsforge.processing.tfr_band_measures.identity import anchor_key_status
+from bidsforge.processing.tfr_band_measures.identity import anchor_key_status, implantation_site_key
 
 
 LOCAL_TRIAL = ["source", "recording_id", "trial_id"]
@@ -99,6 +99,33 @@ def _apply_trial_map(frame, path):
     return frame
 
 
+def _resolve_site_keys(observations, correspondence):
+    if not correspondence and observations.implantation_id.isna().all():
+        return observations
+    keys = ["recording_id", "site_id", "implantation_id"]
+    sites = observations[keys].drop_duplicates().copy()
+    canonical = []
+    for row in sites.itertuples(index=False):
+        entities = parse_entities(Path(row.recording_id))
+        implant = row.implantation_id if pd.notna(row.implantation_id) else None
+        canonical.append(implantation_site_key(row.site_id, entities.get("sub"), entities.get("ses"), implant))
+    sites["_implant_site"] = canonical
+    if correspondence:
+        # Explicit maps refer to the IDs in the source files, including legacy IDs.
+        source_keys = ["recording_id", "site_id"]
+        mapping = _read_map(correspondence, source_keys, ["canonical_site_id"])
+        sites = sites.merge(mapping[source_keys + ["canonical_site_id"]], on=source_keys,
+                            how="left", validate="many_to_one")
+        mapped = sites.pop("canonical_site_id")
+        sites["_explicit_site"] = mapped.notna()
+        sites["_implant_site"] = mapped.fillna(sites["_implant_site"])
+    observations = observations.merge(sites, on=keys, how="left", validate="many_to_one")
+    if correspondence:
+        observations.loc[observations.pop("_explicit_site"), "identity_status"] = "resolved"
+    observations["site_id"] = observations.pop("_implant_site")
+    return observations
+
+
 def read_inputs(files, params):
     measures, windows, supports, sources, frames = {}, {}, {}, {}, []
     selected = {(m, w) for c in params.contrasts for m in c.measures for w in c.windows}
@@ -142,6 +169,11 @@ def read_inputs(files, params):
             statuses = {s: "resolved" if _encoded_site_is_resolved(s) else "ambiguous" for s in frame.site_id.unique()}
             frame["identity_status"] = frame.site_id.map(statuses)
         frame["_native_fs"] = meta.get("native_sampling_frequency_hz", np.nan)
+        frame["_onset_precision"] = meta.get("events_onset_precision", settings.get("events_onset_precision"))
+        frame["_legacy_tsv_tfr"] = bool(
+            meta.get("source_tfr") and not settings.get("prefer_native_samples")
+            and settings.get("events_onset_precision") == "exact_time"
+        )
         if "implantation_id" not in frame:
             frame["implantation_id"] = meta.get("implantation_id")
         for col, default in (("anchor_code", ""), ("anchor_sample", pd.NA), ("anchor_onset_s", float("nan"))):
@@ -154,20 +186,13 @@ def read_inputs(files, params):
     if params.trial_correspondence:
         observations = _apply_trial_map(observations, params.trial_correspondence)
     observations["anchor_code"] = observations.anchor_code.fillna("")
-    native_fs = observations.pop("_native_fs")
+    native_fs = observations["_native_fs"]
     derive_onset = observations.anchor_onset_s.isna() & observations.anchor_sample.notna() & native_fs.gt(0)
     if derive_onset.any():
         observations.loc[derive_onset, "anchor_onset_s"] = (
             observations.loc[derive_onset, "anchor_sample"].astype(float) / native_fs[derive_onset]
         )
-    if params.site_correspondence:
-        keys = ["recording_id", "site_id"]
-        mapping = _read_map(params.site_correspondence, keys, ["canonical_site_id"])
-        observations = observations.merge(mapping[keys + ["canonical_site_id"]], on=keys,
-                                          how="left", validate="many_to_one")
-        mapped = observations.pop("canonical_site_id")
-        observations.loc[mapped.notna(), "identity_status"] = "resolved"
-        observations["site_id"] = mapped.fillna(observations.site_id)
+    observations = _resolve_site_keys(observations, params.site_correspondence)
     metadata = dict(sources=sources, measure_catalog=measures, window_catalog=windows,
                     sampled_windows=[dict(measure_id=m, window_id=w, **v) for (m, w), v in supports.items()])
     return observations, metadata
@@ -179,7 +204,8 @@ def identify_trials(frame, params):
     cols = ["anchor_sample", "anchor_code", "anchor_onset_s"]
     if missing := labels - set(frame):
         raise ValueError(f"Missing stored label columns: {sorted(missing)}.")
-    trials = frame[LOCAL_TRIAL + cols + sorted(labels)].drop_duplicates().copy()
+    provenance = ["_native_fs", "_onset_precision", "_legacy_tsv_tfr"]
+    trials = frame[LOCAL_TRIAL + cols + sorted(labels) + provenance].drop_duplicates().copy()
     if trials.duplicated(LOCAL_TRIAL).any():
         raise ValueError("Conflicting anchors or labels for the same source trial.")
     trials["trial_key"] = trials.trial_id
@@ -190,6 +216,17 @@ def identify_trials(frame, params):
             for _, local in axis.groupby("source"):
                 if anchor_key_status(local) != "unique":
                     raise ValueError(f"Cross-producer matching requires unique native anchors in {recording}.")
+            # Old TSV-based TFRs computed their extraction centre by rounding the
+            # onset. A conflicting sample for that same event cannot be repaired
+            # from the stored power alone.
+            legacy = axis.loc[axis._legacy_tsv_tfr & axis.anchor_onset_s.notna()]
+            if not legacy.empty:
+                fields = ["anchor_code", "anchor_onset_s", "source", "anchor_sample"]
+                matches = legacy[fields].merge(axis[fields], on=fields[:2], suffixes=("_old", "_other"))
+                if (matches.source_old.ne(matches.source_other) &
+                        matches.anchor_sample_old.ne(matches.anchor_sample_other)).any():
+                    raise ValueError(f"Conflicting native sample for a legacy TSV-based TFR in {recording}; "
+                                     "regenerate the TFR using the original events table.")
             trials.loc[axis.index, "trial_key"] = [
                 json.dumps([int(s), c]) for s, c in zip(axis.anchor_sample, axis.anchor_code)
             ]

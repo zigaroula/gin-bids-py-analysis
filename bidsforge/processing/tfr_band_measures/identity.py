@@ -25,6 +25,13 @@ def relative_bids_path(path: Path, *, derivative: bool) -> str:
     return PurePosixPath(*parts[start:]).as_posix()
 
 
+def relative_recording_table_path(table: Path, recording: Path) -> str:
+    """Include inherited tables in the provenance of a live BIDS recording."""
+    relative_recording = Path(relative_bids_path(recording, derivative=False))
+    dataset_root = recording.absolute().parents[len(relative_recording.parts) - 1]
+    return table.absolute().relative_to(dataset_root).as_posix()
+
+
 def trial_axis(source: TimeFrequencyProcessingResult) -> pd.DataFrame:
     trials = pd.DataFrame({"trial_id": source.trial_ids})
     anchors = source.trial_anchors

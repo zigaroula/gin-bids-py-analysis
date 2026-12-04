@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
-from bidsforge.bids.matching import entities_compatible, files_matching_entities
+from bidsforge.bids.matching import (
+    TRIAL_TABLE_SCOPE, entities_compatible, files_matching_entities, recording_table_matches,
+)
 from bidsforge.processing.utils.condition_rules import (
     ConditionDefinition,
     ConditionResolution,
@@ -210,16 +212,18 @@ class TableTrialResolver(BaseModel):
             if self.filter is not None
             else group.secondaries
         )
-        table_rows = load_table_rows(source_files)
-        matching_rows = [
-            row
-            for row in table_rows
-            if entities_compatible(
-                ieeg_file.entities,
-                row.file.entities,
-                preferred_entities=row.values,
-            )
-        ]
+        if self.require_unique_anchor_match:
+            recording = ieeg_file.entities
+            source_files = [f for f in source_files if recording_table_matches(recording, f.entities)]
+            matching_rows = [
+                row for row in load_table_rows(source_files)
+                if recording_table_matches(recording, row.values, alias_groups=TRIAL_TABLE_SCOPE)
+            ]
+        else:
+            matching_rows = [
+                row for row in load_table_rows(source_files)
+                if entities_compatible(ieeg_file.entities, row.file.entities, preferred_entities=row.values)
+            ]
         trial_rows = self._build_trial_rows(matching_rows)
         return self._match_anchor_events(ieeg_file, anchor_events, trial_rows)
 
@@ -274,10 +278,18 @@ class TableTrialResolver(BaseModel):
         """Join separate event and condition rows, first by trial_id, then by order."""
         if self.trial_id_column:
             if self.require_unique_anchor_match:
-                for rows in (event_rows, labeled_rows):
-                    ids = [row_value(row, self.trial_id_column) for row in rows]
-                    if any(n > 1 for key, n in Counter(ids).items() if key is not None):
-                        raise ValueError("Ambiguous trial ID in the resolver tables.")
+                # Each trial can have several events. Keep all candidates until
+                # the onset/code match, together with the label row they use.
+                labels_by_id = {}
+                for label in labeled_rows:
+                    trial_id = row_value(label, self.trial_id_column)
+                    if trial_id:
+                        labels_by_id.setdefault(trial_id, []).append(label)
+                return [
+                    self._make_trial_row(event_row=event, label_row=label)
+                    for event in event_rows
+                    for label in labels_by_id.get(row_value(event, self.trial_id_column), ())
+                ]
             events_by_trial_id = {
                 trial_id: row
                 for row in event_rows
@@ -328,9 +340,16 @@ class TableTrialResolver(BaseModel):
                 [i for i, row in enumerate(trial_rows) if self._row_matches_anchor_onset(row, event)]
                 for event in anchor_events
             ]
-            uses = Counter(i for candidates in matches for i in candidates)
+            # Two different events joined to the same behavioural row cannot
+            # establish two independent trial assignments.
+            label_keys = [
+                (row.metadata["label_source_path"], row.metadata["label_row_index"])
+                if "label_source_path" in row.metadata else i
+                for i, row in enumerate(trial_rows)
+            ]
+            uses = Counter(label_keys[i] for candidates in matches for i in candidates)
             for index, candidates in enumerate(matches):
-                if len(candidates) == 1 and uses[candidates[0]] == 1:
+                if len(candidates) == 1 and uses[label_keys[candidates[0]]] == 1:
                     matched_rows_by_event[index] = candidates[0]
                 elif candidates:
                     ambiguous_events.add(index)
