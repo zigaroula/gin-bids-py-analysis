@@ -21,6 +21,9 @@ def _read_columns(group: h5py.Group) -> pd.DataFrame:
 
 
 def _read_measures(file: h5py.File, metadata: dict) -> pd.DataFrame:
+    kind = metadata.get("observation_kind", "trial")
+    if kind != "trial":
+        raise ValueError(f"Expected observation_kind=trial, received {kind!r}.")
     if "trial_measures" not in file:
         raise ValueError("This derivative contains curves only; no trial_measures table.")
     table = file["trial_measures"]

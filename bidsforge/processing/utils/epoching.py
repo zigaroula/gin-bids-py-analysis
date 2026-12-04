@@ -44,6 +44,7 @@ def extract_anchor_events_with_mne(
     experiment_end_event_code: str | None = None,
     raw_annotations: Iterable[Mapping[str, Any]] | None = None,
     event_sample_shift_samples: int = 0,
+    prefer_native_samples: bool = False,
 ) -> tuple[list[AnnotationEvent], np.ndarray]:
     """Extract anchor events using MNE's sample-accurate annotation parser.
 
@@ -63,6 +64,9 @@ def extract_anchor_events_with_mne(
     filtering is applied for that boundary.  The epoch window of a kept anchor
     may still extend outside the experiment window; only the anchor onset is
     checked.
+
+    With TSV-like records, prefer_native_samples uses a supplied zero-based
+    sample column while preserving the original onset in the event.
     """
     sfreq = float(raw.info["sfreq"])
 
@@ -74,11 +78,13 @@ def extract_anchor_events_with_mne(
             experiment_start_event_code=experiment_start_event_code,
             experiment_end_event_code=experiment_end_event_code,
             event_sample_shift_samples=event_sample_shift_samples,
+            prefer_native_samples=prefer_native_samples,
         )
 
     events, _ = mne.events_from_annotations(
         raw,
         event_id=_annotation_code_parser,
+        regexp=None,  # Return an empty axis if the recording contains only exclusion annotations.
         use_rounding=True,
         verbose=False,
     )
@@ -145,8 +151,10 @@ def _extract_anchor_events_from_annotation_like(
     experiment_start_event_code: str | None,
     experiment_end_event_code: str | None,
     event_sample_shift_samples: int = 0,
+    prefer_native_samples: bool = False,
 ) -> tuple[list[AnnotationEvent], np.ndarray]:
-    events = coerce_annotation_events(raw_annotations)
+    records = list(raw_annotations)
+    events = coerce_annotation_events(records)
     if not events:
         return [], np.empty((0,), dtype=np.int64)
 
@@ -166,15 +174,19 @@ def _extract_anchor_events_from_annotation_like(
 
     anchor_events: list[AnnotationEvent] = []
     anchor_samples: list[int] = []
-    for event in events:
+    for event, record in zip(events, records, strict=True):
         if event.code is None or event.code not in anchor_codes:
             continue
         if event.onset_s <= t_start or event.onset_s >= t_end:
             continue
         anchor_events.append(event)
-        anchor_samples.append(
-            int(round(event.onset_s * sfreq)) + int(event_sample_shift_samples)
-        )
+        sample = round(event.onset_s * sfreq)
+        if prefer_native_samples and record.get("sample") is not None:
+            native = float(record["sample"])
+            if not native.is_integer() or native < 0:
+                raise ValueError(f"Invalid native anchor sample: {record['sample']!r}.")
+            sample = int(native)
+        anchor_samples.append(sample + int(event_sample_shift_samples))
 
     return anchor_events, np.asarray(anchor_samples, dtype=np.int64)
 
@@ -412,6 +424,8 @@ def aggregate_time_bins(
 
 def _annotation_code_parser(description: str) -> int | None:
     """Return integer event code parsed from an annotation description."""
+    if description.casefold().startswith(("bad", "edge")):
+        return None
     _, _, code = parse_annotation_description(description)
     if code is None:
         return None

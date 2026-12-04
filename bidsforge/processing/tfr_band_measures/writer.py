@@ -7,7 +7,7 @@ import h5py
 import pandas as pd
 
 from bidsforge.bids.file_group import BIDSFileGroup
-from bidsforge.processing.base import BaseProcessingWriter
+from bidsforge.processing.base import BaseProcessingResult, BaseProcessingWriter
 
 from .identity import relative_bids_path
 from .result import TFRBandMeasuresResult
@@ -24,7 +24,8 @@ def _write_columns(group: h5py.Group, frame: pd.DataFrame) -> None:
             group.create_dataset(name, data=values, compression="gzip")
 
 
-class TFRBandMeasuresWriter(BaseProcessingWriter):
+class SourceDerivativeWriter(BaseProcessingWriter):
+    """Keep distinct input derivatives of one recording in distinct output files."""
     def get_output_path(self, group: BIDSFileGroup) -> Path:
         # Distinguish source descriptions, formats and derivative pipelines even
         # when they refer to one recording. The token survives a dataset move.
@@ -34,12 +35,14 @@ class TFRBandMeasuresWriter(BaseProcessingWriter):
         stem, suffix = path.name.rsplit("_", 1)
         return path.with_name(f"{stem}{token}_{suffix}")
 
-    def write(self, result: TFRBandMeasuresResult) -> Path:
+    def write(self, result: BaseProcessingResult) -> Path:
         path = self.get_output_path(result.source_group)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._write_data(result, path)
         return path
 
+
+class TFRBandMeasuresWriter(SourceDerivativeWriter):
     def _write_data(self, result: TFRBandMeasuresResult, output_path: Path) -> None:
         with NamedTemporaryFile(dir=output_path.parent, delete=False, suffix=".tmp") as tmp:
             temporary = Path(tmp.name)

@@ -160,6 +160,7 @@ def _events_tsv_row_to_annotation(
         "onset": float(onset_text),
         "duration": float(duration_text),
         "description": description,
+        **({"sample": row["sample"]} if _clean_value(row.get("sample")) is not None else {}),
     }
 
 

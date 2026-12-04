@@ -70,16 +70,20 @@ def _label_pair(label: str, metadata: dict) -> tuple[str, str] | None:
 
 
 def site_axis(source: TimeFrequencyProcessingResult, recording_id: str, source_tfr: str) -> pd.DataFrame:
+    return electrical_sites(source.channel_names, source.bipolar_contacts, source.metadata, recording_id, source_tfr)
+
+
+def electrical_sites(channel_names, pairs, metadata, recording_id, source_path):
+    """Build the same site keys for raw recordings and stored TFRs."""
     entities = parse_entities(Path(recording_id))
     subject = entities["sub"]
     session = entities.get("ses")
-    montage = source.metadata.get("montage_mode")
-    pairs = source.bipolar_contacts
-    if pairs is not None and (len(pairs) != len(source.channel_names) or montage != "bipolar"):
+    montage = metadata.get("montage_mode")
+    if pairs is not None and (len(pairs) != len(channel_names) or montage != "bipolar"):
         raise ValueError("Bipolar contact mapping disagrees with the channel axis or montage.")
     rows = []
-    for index, name in enumerate(source.channel_names):
-        pair = pairs[index] if pairs is not None else _label_pair(name, source.metadata)
+    for index, name in enumerate(channel_names):
+        pair = pairs[index] if pairs is not None else _label_pair(name, metadata)
         status = "resolved"
         if montage == "mono":
             key = [subject, session, "mono", name]
@@ -88,7 +92,7 @@ def site_axis(source: TimeFrequencyProcessingResult, recording_id: str, source_t
                 raise ValueError(f"Invalid bipolar contact mapping for {name}.")
             key = [subject, session, "bipolar", *pair]
         else:
-            key = ["local", source_tfr, name]
+            key = ["local", source_path, name]
             status = "ambiguous"
         rows.append((json.dumps(key, ensure_ascii=False, separators=(",", ":")), name, status))
     sites = pd.DataFrame(rows, columns=["site_id", "channel_name", "identity_status"])
