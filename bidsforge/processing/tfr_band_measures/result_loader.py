@@ -7,7 +7,7 @@ import pandas as pd
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
 
-from .identity import anchor_key_status
+from .identity import anchor_key_status, native_anchor_times
 from .result import TFRBandMeasuresResult
 
 
@@ -18,6 +18,26 @@ def _read_columns(group: h5py.Group) -> pd.DataFrame:
     if "anchor_sample" in frame:
         frame["anchor_sample"] = frame.anchor_sample.astype("Int64").mask(frame.anchor_sample == -1)
     return frame
+
+
+def _read_metadata(file):
+    metadata = json.loads(file["meta/settings"].asstr()[()])
+    shift = 0
+    if file.attrs.get("schema_name") == "tfr_band_measures" and "time_reference" not in metadata:
+        shift = metadata.get("source_settings", {}).get("event_sample_shift_samples", 0)
+        metadata["time_reference"] = "native_anchor"
+        if shift:
+            fs = metadata.get("native_sampling_frequency_hz")
+            metadata["parameter_time_reference"] = "extraction_center"
+            for window in metadata["window_catalog"].values():
+                window["start_s"], window["stop_s"] = native_anchor_times(
+                    [window["start_s"], window["stop_s"]], shift, fs).tolist()
+                window["time_s"] = native_anchor_times(window["time_s"], shift, fs).tolist()
+            for measure in metadata["measure_catalog"].values():
+                if measure.get("baseline_window_s") is not None:
+                    for field in ("baseline_window_s", "baseline_time_s"):
+                        measure[field] = native_anchor_times(measure[field], shift, fs).tolist()
+    return metadata, shift
 
 
 def _read_measures(file: h5py.File, metadata: dict) -> pd.DataFrame:
@@ -41,7 +61,7 @@ def _read_measures(file: h5py.File, metadata: dict) -> pd.DataFrame:
 def load_trial_measures(path: Path | str, *, require_anchor_keys: bool = False) -> pd.DataFrame:
     """Read only the scalar table and its metadata (including catalogues in DataFrame.attrs)."""
     with h5py.File(path, "r") as file:
-        metadata = json.loads(file["meta/settings"].asstr()[()])
+        metadata, _ = _read_metadata(file)
         frame = _read_measures(file, metadata)
     if require_anchor_keys:
         for _, recording in frame.groupby("recording_id"):
@@ -58,12 +78,13 @@ def load_tfr_band_measures_result(path: Path | str) -> TFRBandMeasuresResult:
     with h5py.File(path, "r") as file:
         if file.attrs.get("schema_name") != "tfr_band_measures" or file.attrs.get("schema_version") != 1:
             raise ValueError("Unsupported tfr_band_measures schema.")
-        metadata = json.loads(file["meta/settings"].asstr()[()])
+        metadata, shift = _read_metadata(file)
         root = next((p.parent for p in path.parents if p.name == "derivatives"), Path("."))
         return TFRBandMeasuresResult(
             source_group=BIDSFileGroup(primary=BIDSFile.from_path(root / metadata["source_tfr"])),
             metadata=metadata, curves=file["data/curves"][:], frequency_hz=file["axes/frequency_hz"][:],
-            time_s=file["axes/time_s"][:], band_names=file["axes/band"].asstr()[:].tolist(),
+            time_s=native_anchor_times(file["axes/time_s"][:], shift, metadata.get("native_sampling_frequency_hz")),
+            band_names=file["axes/band"].asstr()[:].tolist(),
             trials=_read_columns(file["axes/trials"]), sites=_read_columns(file["axes/sites"]),
             trial_measures=_read_measures(file, metadata) if "trial_measures" in file else None,
         )

@@ -25,11 +25,31 @@ def relative_bids_path(path: Path, *, derivative: bool) -> str:
     return PurePosixPath(*parts[start:]).as_posix()
 
 
+def recording_dataset_root(recording: Path) -> Path:
+    relative_recording = Path(relative_bids_path(recording, derivative=False))
+    return recording.absolute().parents[len(relative_recording.parts) - 1]
+
+
 def relative_recording_table_path(table: Path, recording: Path) -> str:
     """Include inherited tables in the provenance of a live BIDS recording."""
-    relative_recording = Path(relative_bids_path(recording, derivative=False))
-    dataset_root = recording.absolute().parents[len(relative_recording.parts) - 1]
-    return table.absolute().relative_to(dataset_root).as_posix()
+    return table.absolute().relative_to(recording_dataset_root(recording)).as_posix()
+
+
+def native_anchor_times(times, shift_samples, fs):
+    """Translate extraction-centred seconds to seconds from the native event."""
+    times = np.asarray(times, dtype=float)
+    if not shift_samples:
+        return times
+    if fs is None or not np.isfinite(fs) or fs <= 0:
+        raise ValueError("A shifted TFR requires a positive native sampling frequency.")
+    samples = times * fs
+    # Avoid moving a native grid point across a half-open edge through roundoff.
+    nearest = np.rint(samples)
+    # A resampled epoch can span seconds even when its centre is near zero:
+    # subtracting the epoch origin leaves roundoff on the scale of the full axis.
+    tolerance = 4 * np.spacing(np.max(np.abs(samples), initial=1.))
+    samples = np.where(np.abs(samples - nearest) <= tolerance, nearest, samples)
+    return (samples + shift_samples) / fs
 
 
 def trial_axis(source: TimeFrequencyProcessingResult) -> pd.DataFrame:

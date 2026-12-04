@@ -12,7 +12,7 @@ from bidsforge.processing.base import BaseProcessing, BaseProcessingResult
 from bidsforge.processing.utils.events import AnnotationEvent
 from bidsforge.processing.utils.tables import is_supported_table
 
-from .inputs import CELL, identify_trials, read_inputs, source_name
+from .inputs import CELL, identify_trials, read_inputs, recording_groups, source_name
 from .params import TrialMeasureContrastsParams
 from .stats import compare_cell, correct_families
 
@@ -102,13 +102,16 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
         tables = [f for f in group.secondaries if is_supported_table(f)]
         files = [f for f in group.all_files if f not in tables]
         frame, metadata = read_inputs(files, params)
-        frame, local, groups = identify_trials(frame, params)
         root = next((p.parent for p in group.primary.path.parents if p.name == "derivatives"), Path("."))
         rows, audits = [], []
+        groups_by_contrast = {}
         for contrast in params.contrasts:
             selected = frame.loc[frame.measure_id.isin(contrast.measures) & frame.window_id.isin(contrast.windows)]
+            groups = recording_groups(selected, params.level)
+            groups_by_contrast[contrast.name] = groups
+            selected = selected.assign(group_id=selected.recording_id.map(groups))
             keys = ["recording_id", "trial_key"]
-            contrast_trials = local.merge(selected[keys].drop_duplicates(), on=keys, validate="many_to_one")
+            selected, contrast_trials = identify_trials(selected, contrast, params.level)
             assignments = []
             for recording, trials in contrast_trials.groupby("recording_id", sort=False):
                 raw = BIDSFile.from_path(root / recording)
@@ -121,7 +124,7 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
             selected = selected.merge(audit[keys + ["condition"]], on=keys, validate="many_to_one")
             cells = selected.groupby(["group_id", *CELL], sort=False)
             empty = selected.iloc[:0]
-            for group_id, site in frame[["group_id", "site_id"]].drop_duplicates().itertuples(index=False):
+            for group_id, site in selected[["group_id", "site_id"]].drop_duplicates().itertuples(index=False):
                 for m in contrast.measures:
                     for w in contrast.windows:
                         key = (group_id, site, m, w)
@@ -129,8 +132,13 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
                         rows.append(dict(group_id=group_id, site_id=site, contrast=contrast.name, measure_id=m,
                                          window_id=w, test=params.test, effect_unit=metadata["measure_catalog"][m]["unit"],
                                          **compare_cell(cell, contrast, params)))
+        # Preserve the v1 lookup for recordings whose group is common to all their contrasts.
+        membership = pd.concat(audits, ignore_index=True)
+        pairs = membership[["recording_id", "group_id"]].drop_duplicates()
+        common = pairs.loc[~pairs.recording_id.duplicated(keep=False)].set_index("recording_id")
         metadata.update(schema_name="trial_measure_contrasts", schema_version=1, scipy_version=scipy.__version__,
-                        parameters=params.model_dump(mode="json"), recording_groups=groups,
+                        parameters=params.model_dump(mode="json"), recording_groups=common.group_id.to_dict(),
+                        recording_groups_by_contrast=groups_by_contrast,
                         resolver_tables=[source_name(f.path) for f in tables], resolver_matching="unique_onset",
                         row_key=["group_id", "site_id", "contrast", "measure_id", "window_id"])
         contrasts = correct_families(pd.DataFrame(rows), params)
@@ -138,5 +146,5 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
             contrasts["recording_id"] = contrasts.group_id
         return TrialMeasureContrastsResult(
             source_group=group, metadata=metadata, contrasts=contrasts,
-            audit=pd.concat(audits, ignore_index=True).rename(columns={"trial_key": "trial_id"}),
+            audit=membership.rename(columns={"trial_key": "trial_id"}),
         )

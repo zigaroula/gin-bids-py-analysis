@@ -13,10 +13,13 @@ DEFAULT_ENTITY_ALIAS_GROUPS: tuple[EntityAliasGroup, ...] = (
     ("run",),
 )
 
-TRIAL_TABLE_SCOPE = DEFAULT_ENTITY_ALIAS_GROUPS + (("acq", "acquisition"),)
-RECORDING_FILE_SCOPE = TRIAL_TABLE_SCOPE + (
-    ("rec", "reconstruction"), ("dir", "direction"), ("split",), ("recording",), ("proc", "processing"),
+_RECORDING_SCOPE = DEFAULT_ENTITY_ALIAS_GROUPS + (
+    ("acq", "acquisition"), ("rec", "reconstruction"), ("split",), ("recording",), ("proc", "processing"),
 )
+# Behavioural tables commonly use "direction" for the participant's response.
+# Only the BIDS key "dir" scopes a row; filenames can use either PyBIDS alias.
+TRIAL_TABLE_SCOPE = _RECORDING_SCOPE + (("dir",),)
+RECORDING_FILE_SCOPE = _RECORDING_SCOPE + (("dir", "direction"),)
 
 _DEFAULT_IGNORED_SPECIFICITY_ENTITIES = frozenset(
     {"suffix", "extension", "datatype", "scope"}

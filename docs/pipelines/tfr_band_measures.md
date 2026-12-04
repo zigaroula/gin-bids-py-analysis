@@ -71,7 +71,13 @@ dB·s, V²·s or seconds according to the curve unit. Means keep the curve unit.
 `load_trial_measures(path, require_anchor_keys=True)` before matching producers
 or behaviour. It checks the uniqueness of the native event sample and code
 within each recording. The native sample excludes the producer's configured
-extraction shift. Legacy TFRs without per-trial anchors retain their local
+extraction shift. Curve times, baseline intervals and scalar windows use that
+same native event as time zero. With a shifted extraction centre, the band
+processor translates the source time axis by the shift divided by the native
+sampling frequency. When reading older band derivatives, the loaders translate
+their stored axes and catalogues to the effective native-event times and retain
+their original scalar values. Recompute from the TFR to apply newly requested
+native-event windows. Legacy TFRs without per-trial anchors retain their local
 identifiers. The reader returns missing samples as nullable integers (on disk
 `-1`), missing codes as empty strings and missing onsets as NaN.
 

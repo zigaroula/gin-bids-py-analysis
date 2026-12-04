@@ -9,9 +9,9 @@ from bidsforge.processing.base import BaseProcessing
 from bidsforge.processing.time_frequency import load_time_frequency_result
 from bidsforge.processing.time_frequency.dsp import select_power_db
 
-from .identity import anchor_key_status, relative_bids_path, site_axis, trial_axis
+from .identity import anchor_key_status, native_anchor_times, relative_bids_path, site_axis, trial_axis
 from .params import TFRBandMeasuresParams
-from .reduction import reduce_band, reduce_window, represent_power, select_support, validate_axis
+from .reduction import reduce_band, reduce_window, represent_power, select_support, select_time_support, validate_axis
 from .result import TFRBandMeasuresResult
 
 
@@ -77,7 +77,9 @@ class TFRBandMeasuresProcessing(BaseProcessing):
             raise ValueError("TFR provenance is missing the raw recording path.")
         recording_id = relative_bids_path(source.source_group.primary.path, derivative=False)
         corrected, reference = _source_convention(source, params)
-        freqs, times = source.frequency_hz, source.time_s
+        freqs = source.frequency_hz
+        times = native_anchor_times(
+            source.time_s, source.metadata.get("event_sample_shift_samples", 0), source.original_fs)
         validate_axis(freqs, "frequency_hz")
         validate_axis(times, "time_s")
         n_trials, n_sites = len(source.trial_ids), len(source.channel_names)
@@ -91,12 +93,12 @@ class TFRBandMeasuresProcessing(BaseProcessing):
         sites = site_axis(source, recording_id, source_tfr)
 
         bands = [select_support(freqs, b.fmin_hz, b.fmax_hz, "both", 2, b.name) for b in params.bands]
-        windows = [select_support(times, w.start_s, w.stop_s, w.closed,
-                                  2 if params.time_reduction == "integral" else 1, w.name, require_coverage=False)
+        windows = [select_time_support(times, w.start_s, w.stop_s, w.closed,
+                                       2 if params.time_reduction == "integral" else 1, w.name, require_coverage=False)
                    for w in params.windows]
         baseline = None
         if params.baseline_window_s is not None:
-            baseline = select_support(times, *params.baseline_window_s, "left", 2, "baseline")
+            baseline = select_time_support(times, *params.baseline_window_s, "left", 2, "baseline")
         curves = np.empty((n_trials, n_sites, len(bands), len(times)), dtype=np.float64)
         for start in range(0, n_trials, params.trial_block_size):
             block = slice(start, start + params.trial_block_size)
@@ -114,6 +116,7 @@ class TFRBandMeasuresProcessing(BaseProcessing):
             "implantation_id": settings.get("implantation_id") or parse_entities(source.source_group.primary.path).get("ses"),
             "source_power_reference": reference, "source_apply_baseline": corrected,
             "native_sampling_frequency_hz": source.original_fs,
+            "time_reference": "native_anchor",
             "parameters": params.model_dump(mode="json"), "curve_unit": curve_unit,
             "dimension_order": "trial x site x band x time", "anchor_key_status": anchor_key_status(trials),
             "baseline_indices": list(range(baseline.start, baseline.stop)) if baseline else [],

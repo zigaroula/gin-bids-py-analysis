@@ -9,10 +9,14 @@ import pandas as pd
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
 from bidsforge.bids.helpers import parse_entities
-from bidsforge.processing.tfr_band_measures.identity import electrical_sites, implantation_site_key, relative_bids_path
+from bidsforge.processing.tfr_band_measures.identity import (
+    electrical_sites, implantation_site_key, recording_dataset_root, relative_bids_path,
+)
 from bidsforge.processing.time_frequency.result_loader import load_time_frequency_channel_axis
 from bidsforge.processing.utils.channels import BipolarDirection, BipolarStorage, MontageMode, build_montage_with_contacts
 from bidsforge.processing.utils.voltage_channels import voltage_channels
+
+from .sources import inherited_table
 
 
 def _montage(contacts, metadata):
@@ -75,8 +79,8 @@ def recording_inventory(recording, selected_contacts=None, *, montage="bipolar",
     """Build the axis for a raw recording from the contacts selected for analysis."""
     if selected_contacts is None:
         primary = BIDSFile.from_path(recording)
-        path = primary.path.with_name(primary.path.name.split("_ieeg.")[0] + "_channels.tsv")
-        group = BIDSFileGroup(primary, [BIDSFile.from_path(path)] if path.is_file() else [])
+        path = inherited_table(recording_dataset_root(primary.path), primary.path.absolute(), "", "channels", {".tsv"})
+        group = BIDSFileGroup(primary, [BIDSFile.from_path(path)] if path else [])
         with primary.ensure_loaded(preload=False) as raw:
             selected_contacts, _ = voltage_channels(raw, group)
     metadata = dict(montage_mode=montage, bipolar_direction=direction, bipolar_storage=storage,

@@ -101,8 +101,7 @@ def normalize_entities(entities: dict[str, str]) -> dict[str, str]:
     """
     Normalize BIDS entities by converting aliases to their canonical forms.
 
-    Specifically, ``"subject"`` is converted to ``"sub"``, and ``"session"`` is
-    converted to ``"ses"``.  All other entities are left unchanged.
+    Convert PyBIDS recording entity names to their BIDS filename keys.
 
     Args:
         entities: Mapping of BIDS entity keys to values (e.g. ``{"subject": "01", "session": "02"}``).
@@ -110,15 +109,9 @@ def normalize_entities(entities: dict[str, str]) -> dict[str, str]:
     Returns:
         New dict with normalized entity keys (e.g. ``{"sub": "01", "ses": "02"}``).
     """
-    norm: dict[str, str] = {}
-    for k, v in entities.items():
-        if k == "subject":
-            norm["sub"] = v
-        elif k == "session":
-            norm["ses"] = v
-        else:
-            norm[k] = v
-    return norm
+    aliases = {"subject": "sub", "session": "ses", "acquisition": "acq",
+               "reconstruction": "rec", "direction": "dir", "processing": "proc"}
+    return {aliases.get(key, key): value for key, value in entities.items()}
 
 
 def normalize_subject_value(subject: str) -> str:

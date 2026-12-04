@@ -157,6 +157,10 @@ def read_inputs(files, params):
             if missing := {"start_s", "stop_s", "closed"} - wc[w].keys():
                 raise ValueError(f"Missing window definition for {w!r}: {sorted(missing)}.")
             measure = {k: v for k, v in mc[m].items() if k != "frequency_indices"}
+            if measure.get("producer") == "spectral_parameters" and "bands" in measure.get("fit", {}):
+                # Older version 1 producers included all output bands in every measure.
+                from bidsforge.processing.spectral_parameters.catalog import spectral_measure_definition
+                measure = spectral_measure_definition(m, measure)
             if not subset.unit.eq(measure.get("unit")).all():
                 raise ValueError(f"Observation unit disagrees with catalogue for {m}.")
             if estimator:
@@ -198,20 +202,19 @@ def read_inputs(files, params):
     return observations, metadata
 
 
-def identify_trials(frame, params):
-    """Local trial IDs never cross a source boundary. Only native keys may join producers."""
-    labels = {c.label_column for c in params.contrasts if c.label_column}
+def identify_trials(frame, contrast, level):
+    """Resolve trial identities among the sources selected for one contrast."""
     cols = ["anchor_sample", "anchor_code", "anchor_onset_s"]
-    if missing := labels - set(frame):
-        raise ValueError(f"Missing stored label columns: {sorted(missing)}.")
+    if contrast.label_column and contrast.label_column not in cols:
+        if contrast.label_column not in frame:
+            raise ValueError(f"Missing stored label column: {contrast.label_column}.")
+        cols.append(contrast.label_column)
     provenance = ["_native_fs", "_onset_precision", "_legacy_tsv_tfr"]
-    trials = frame[LOCAL_TRIAL + cols + sorted(labels) + provenance].drop_duplicates().copy()
+    trials = frame[LOCAL_TRIAL + cols + provenance].drop_duplicates().copy()
     if trials.duplicated(LOCAL_TRIAL).any():
         raise ValueError("Conflicting anchors or labels for the same source trial.")
     trials["trial_key"] = trials.trial_id
-    groups = {}
-    for recording, rows in frame.groupby("recording_id", sort=False):
-        axis = trials.loc[trials.recording_id == recording]
+    for recording, axis in trials.groupby("recording_id", sort=False):
         if axis.source.nunique() > 1:
             for _, local in axis.groupby("source"):
                 if anchor_key_status(local) != "unique":
@@ -230,25 +233,30 @@ def identify_trials(frame, params):
             trials.loc[axis.index, "trial_key"] = [
                 json.dumps([int(s), c]) for s, c in zip(axis.anchor_sample, axis.anchor_code)
             ]
-        if params.level == "recording":
-            groups[recording] = recording
-        else:
-            entities = parse_entities(Path(recording))
-            if not {"sub", "task"} <= entities.keys():
-                raise ValueError(f"Pooling requires BIDS subject and task in {recording}.")
-            implants = rows.implantation_id.drop_duplicates().tolist()
-            if len(implants) != 1:
-                raise ValueError(f"Inconsistent implantation_id in {recording}.")
-            implant = entities.get("ses") if pd.isna(implants[0]) else implants[0]
-            groups[recording] = json.dumps([entities["sub"], entities.get("ses"), implant, entities["task"]])
     observations = frame.merge(trials[LOCAL_TRIAL + ["trial_key"]], on=LOCAL_TRIAL, validate="many_to_one")
-    observations["group_id"] = observations.recording_id.map(groups)
     if observations.duplicated(["recording_id", "trial_key", *CELL]).any():
         raise ValueError("Duplicate observation for a recording, trial, site, measure and window.")
-    if params.level == "pooled_trials":
+    if level == "pooled_trials":
         for _, group in observations.groupby("group_id"):
             if group.recording_id.nunique() > 1 and (
                 "identity_status" not in group or not group.identity_status.eq("resolved").all()
             ):
                 raise ValueError("Pooling ambiguous local sites requires an explicit site correspondence.")
-    return observations, trials, groups
+    return observations, trials
+
+
+def recording_groups(frame, level):
+    groups = {}
+    for recording, rows in frame.groupby("recording_id", sort=False):
+        if level == "recording":
+            groups[recording] = recording
+            continue
+        entities = parse_entities(Path(recording))
+        if not {"sub", "task"} <= entities.keys():
+            raise ValueError(f"Pooling requires BIDS subject and task in {recording}.")
+        implants = rows.implantation_id.drop_duplicates().tolist()
+        if len(implants) != 1:
+            raise ValueError(f"Inconsistent implantation_id in {recording}.")
+        implant = entities.get("ses") if pd.isna(implants[0]) else implants[0]
+        groups[recording] = json.dumps([entities["sub"], entities.get("ses"), implant, entities["task"]])
+    return groups

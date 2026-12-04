@@ -18,9 +18,9 @@ from bidsforge.processing.trial_measure_contrasts.stats import correct_families
 def source(root, *, run=1, name="power", measure="alpha", windows=("post",), sites=("X",),
            values=(4, 5, 6, 1, 2, 3), codes=("1", "1", "1", "2", "2", "2"),
            offset=0, legacy=False, ambiguous=False, invalid=(), hz=10, unit="s", kind="trial",
-           acquisition=None, implantation=None):
+           acquisition=None, implantation=None, recording_entities=""):
     acq = f"_acq-{acquisition}" if acquisition else ""
-    recording = f"sub-01/ieeg/sub-01_task-test{acq}_run-{run}_ieeg.vhdr"
+    recording = f"sub-01/ieeg/sub-01_task-test{acq}{recording_entities}_run-{run}_ieeg.vhdr"
     path = root / "derivatives" / name / recording.replace("_ieeg.vhdr", "_measures.h5")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = [dict(recording_id=recording, trial_id=str(i+offset), anchor_sample=None if legacy else i*100,
@@ -244,6 +244,38 @@ def test_code_contrast_rejects_repeated_native_anchor_in_one_file(tmp_path):
         h["trial_measures/anchor_onset_s"][1] = 0
     with pytest.raises(ValueError, match="Duplicate native anchor"):
         process(file)
+
+
+@pytest.mark.parametrize(("entity", "column", "value"), [
+    ("rec", "rec", "x"), ("rec", "reconstruction", "x"), ("dir", "dir", "AP"),
+    ("recording", "recording", "primary"), ("split", "split", "01"), ("proc", "processing", "clean"),
+])
+def test_inherited_behavior_respects_row_recording_scope(tmp_path, entity, column, value):
+    measures = source(tmp_path, recording_entities=f"_{entity}-{value}")
+    table = tmp_path / "task-test_beh.tsv"
+    match = "1" if entity == "split" else value
+    table.write_text(f"onset\tcode\tlabel\t{column}\tdirection\n"
+                     f"0\t1\tB\tother\tleft\n1\t1\tA\t{match}\tright\n")
+    audit = process(measures, BIDSFile.from_path(table), contrasts=[behavioral_contrast()]).audit
+    assert audit.condition.dropna().tolist() == ["A"]
+    assert audit.loc[audit.anchor_sample.eq(0), "exclusion_reason"].item() == "no_matching_table_row"
+
+
+@pytest.mark.parametrize("level", ["recording", "pooled_trials"])
+def test_independent_contrasts_keep_legacy_labels_and_local_trial_ids(tmp_path, level):
+    old = source(tmp_path, legacy=True, sites=("X",))
+    new = source(tmp_path, name="spectrum", measure="exponent", sites=("Y",), implantation="I")
+    labels = contrast(codes_a=[], codes_b=[], label_column="stored_label")
+    codes = contrast(name="by_code", measures=["exponent"])
+    combined = process(old, new, contrasts=[labels, codes], level=level)
+    for file, definition in ((old, labels), (new, codes)):
+        alone = process(file, contrasts=[definition], level=level)
+        assert combined.metadata["recording_groups_by_contrast"][definition["name"]] == alone.metadata["recording_groups"]
+        for field in ("audit", "contrasts"):
+            table = getattr(combined, field)
+            rows = table.loc[table.contrast.eq(definition["name"])].reset_index(drop=True)
+            expected = getattr(alone, field)
+            pd.testing.assert_frame_equal(rows[expected.columns], expected)
 
 
 def test_legacy_and_current_site_keys_pool_within_implantation(tmp_path):

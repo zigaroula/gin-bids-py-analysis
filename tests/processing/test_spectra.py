@@ -1,4 +1,5 @@
 from dataclasses import replace
+import json
 
 import h5py
 import mne
@@ -7,6 +8,7 @@ import pandas as pd
 import pytest
 import specparam
 
+from bidsforge.bids import BIDSDataset
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
 from bidsforge.processing.spectral_parameters import (
@@ -35,6 +37,62 @@ def psd(group, **params):
 
 def group_at(path):
     return BIDSFileGroup(BIDSFile.from_path(path))
+
+
+def test_welch_pybids_acquisitions_write_and_resume_distinct_psds(tmp_path):
+    folder = tmp_path / "sub-01" / "ieeg"
+    folder.mkdir(parents=True)
+    (tmp_path / "dataset_description.json").write_text(json.dumps(dict(Name="test", BIDSVersion="1.8.0")))
+    for scale, acq in enumerate(("fast", "slow"), 1):
+        _, raw = recording(tmp_path, scale * np.arange(32.), fs=8)
+        raw.save(folder / f"sub-01_task-test_acq-{acq}_run-1_ieeg.fif", verbose=False)
+    files = BIDSDataset(tmp_path, derivatives=False, validate=False).get_files(suffix="ieeg")
+    proc = WelchPSDProcessing(WelchPSDParams(montage_mode="mono"))
+    writer = WelchPSDWriter(WelchPSDWriterParams(bids_root=tmp_path))
+    paths = proc.run(files, writer)
+    assert len(set(paths)) == 2
+    assert proc.run(files, writer, skip_existing=True) == paths
+    for file, path in zip(files, paths, strict=True):
+        assert f"acq-{file.entities['acquisition']}_" in path.name
+        assert load_welch_psd_result(path).metadata["recording_id"] == file.path.relative_to(tmp_path).as_posix()
+
+
+@pytest.mark.parametrize("theta_max", [7, 8])
+def test_spectral_catalog_compares_only_the_selected_band(tmp_path, theta_max):
+    alpha = dict(name="alpha", fmin_hz=8, fmax_hz=12)
+    theta = dict(name="theta", fmin_hz=4, fmax_hz=theta_max)
+    files = []
+    writer = SpectralParametersWriter(SpectralParametersWriterParams(bids_root=tmp_path))
+    for run, bands in enumerate(([alpha], [theta, alpha]), 1):
+        group, raw = recording(tmp_path, np.random.default_rng(42).normal(size=4*128), fs=128, run=run)
+        raw.set_annotations(mne.Annotations([0, 1, 2, 3], 0, ["Stimulus/S 1"]*2 + ["Stimulus/S 2"]*2))
+        r = psd(group, observation_kind="trial", anchor_event_codes=["1", "2"],
+                windows=[dict(name="post", start_s=0, stop_s=1)])
+        fitted = SpectralParametersProcessing(SpectralParametersParams(fmax_hz=60, bands=bands)).fit(r)
+        assert fitted.metadata["fit_settings"]["bands"] == bands
+        if run == 1:
+            # Original v1 files put the complete fit provenance in every catalogue entry.
+            for entry in fitted.metadata["measure_catalog"].values():
+                entry.pop("band", None)
+                entry["fit"] = fitted.metadata["fit_settings"]
+        files.append(BIDSFile.from_path(writer.write(fitted)))
+    inputs = BIDSFileGroup(files[0], files[1:])
+
+    def compare(measures):
+        options = TrialMeasureContrastsParams(level="pooled_trials", contrasts=[dict(
+            name="a-b", condition_a="A", condition_b="B", codes_a=["1"], codes_b=["2"],
+            measures=measures, windows=["post"])])
+        return TrialMeasureContrastsProcessing(options).process_group(inputs)
+
+    rows = compare(["aperiodic_exponent", "aperiodic_offset"]).contrasts
+    assert rows.n_a.tolist() == rows.n_b.tolist() == [4, 4]
+    # Alpha's upper edge changes from exclusive to inclusive when it ends a contiguous set.
+    if theta_max == 8:
+        with pytest.raises(ValueError, match="band.closed"):
+            compare(["periodic_peak_height_alpha"])
+    else:
+        row = compare(["periodic_peak_height_alpha"]).contrasts.iloc[0]
+        assert row.n_a == row.n_b == 4
 
 
 def test_welch_density_timing_and_native_sample(tmp_path):

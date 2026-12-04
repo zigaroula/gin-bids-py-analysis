@@ -35,6 +35,9 @@ def compare(tfr_path: Path, reference_repo: Path, output_root: Path) -> None:
     with h5py.File(tfr_path) as source:
         power = source["data/power_db"]
         freqs, times = source["axes/frequency_hz"][:], source["axes/time_s"][:]
+        if "meta/event_sample_shift_samples" in source:
+            times += source["meta/event_sample_shift_samples"][()] / source["meta/sampling_frequency_hz"][()]
+        np.testing.assert_allclose(result.time_s, times, rtol=0, atol=1e-14)
         trial_ids = source["axes/trial_id"].asstr()[:].tolist()
         channels = source["axes/channel"].asstr()[:].tolist()
         assert result.trials.trial_id.tolist() == trial_ids

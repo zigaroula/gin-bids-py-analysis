@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
+from bidsforge.bids.helpers import normalize_entities
 from bidsforge.bids.matching import (
     TRIAL_TABLE_SCOPE, entities_compatible, files_matching_entities, recording_table_matches,
 )
@@ -213,7 +214,7 @@ class TableTrialResolver(BaseModel):
             else group.secondaries
         )
         if self.require_unique_anchor_match:
-            recording = ieeg_file.entities
+            recording = normalize_entities(ieeg_file.entities)
             source_files = [f for f in source_files if recording_table_matches(recording, f.entities)]
             matching_rows = [
                 row for row in load_table_rows(source_files)

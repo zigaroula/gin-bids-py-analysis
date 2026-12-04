@@ -56,7 +56,8 @@ just one run. Input files in a group must come from the same BIDS dataset.
   verified per-trial condition label in the measure file. Values must agree
   across rows for the same trial.
 
-Local trial IDs can repeat across sources. To combine producers for a recording,
+Local trial IDs can repeat across sources. Each contrast resolves only the producers
+that supply its selected measures and windows. To combine producers for a recording,
 each source must give unique (native sample, code) pairs. The audit preserves
 the original trial IDs in `source_trials`. For legacy inputs provide
 `trial_correspondence=Path(...)` pointing to a TSV with `source`, `recording_id`,
@@ -75,7 +76,9 @@ with TSV columns `recording_id`, `site_id` (input) and `canonical_site_id`.
 The writer places the contrast TSV, JSON sidecar and trial audit TSV under
 `derivatives/trial_measure_contrasts/`. The JSON records the parameters,
 SciPy version, source files, recording groups, measure definitions and actual
-sampled windows. The audit filename is stored in `audit_file`. Use a separate
+sampled windows. `recording_groups_by_contrast` gives the group of each contributing
+recording for each contrast. `recording_groups` retains entries with one group across
+their contrasts. The audit filename is stored in `audit_file`. Use a separate
 `output_description` to retain analyses with different parameters for the
 same set of input files.
 

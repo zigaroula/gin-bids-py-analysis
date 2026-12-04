@@ -3,6 +3,7 @@ import sys
 from types import SimpleNamespace
 
 import h5py
+import mne
 import numpy as np
 import pandas as pd
 import pytest
@@ -11,6 +12,9 @@ from bidsforge.processing.site_annotations import (
     AnnotationMethod, SiteAnnotations, annotate_sites, channel_inventory, concordance, measure_inventory,
     recording_inventory, tfr_inventory,
 )
+from bidsforge.bids.file import BIDSFile
+from bidsforge.bids.file_group import BIDSFileGroup
+from bidsforge.processing.welch_psd import WelchPSDParams, WelchPSDProcessing
 
 
 def raw(root, subject="01", run=1):
@@ -34,6 +38,30 @@ def method(name, **changes):
 
 def source(root, desc):
     return root / "derivatives" / "test" / "sub-01" / f"sub-01_desc-{desc}_tfr.h5"
+
+
+@pytest.mark.parametrize("filename", ["task-test_channels.tsv", "channels.tsv"])
+def test_recording_inventory_uses_inherited_channel_eligibility(tmp_path, filename):
+    path = raw(tmp_path).with_suffix(".fif")
+    path.parent.mkdir(parents=True)
+    names = ["A1", "A2", "A3"]
+    signal = mne.io.RawArray(np.arange(96.).reshape(3, 32), mne.create_info(names, 8, "seeg"), verbose=False)
+    signal.save(path, verbose=False)
+    inherited = tmp_path / filename
+
+    def write_channels(path, statuses):
+        pd.DataFrame(dict(name=names, type="SEEG", status=statuses)).to_csv(path, sep="\t", index=False)
+
+    write_channels(inherited, ["good", "good", "bad"])
+    write_channels(path.with_name("sub-01_task-test_run-2_channels.tsv"), ["bad", "bad", "bad"])
+    group = BIDSFileGroup(BIDSFile.from_path(path), [BIDSFile.from_path(inherited)])
+    params = WelchPSDParams(bipolar_direction="next_minus_previous", bipolar_storage="previous")
+    measured = WelchPSDProcessing(params).process_group(group)
+    inventory = recording_inventory(path)
+    assert inventory.site_id.tolist() == measured.sites.site_id.tolist()
+    assert inventory.positive_contact.tolist() == ["A2"]
+    write_channels(path.with_name("sub-01_task-test_run-1_channels.tsv"), ["bad", "good", "good"])
+    assert recording_inventory(path).positive_contact.tolist() == ["A3"]
 
 
 def test_oriented_identity_and_legacy(tmp_path):

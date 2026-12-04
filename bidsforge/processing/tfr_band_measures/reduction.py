@@ -23,6 +23,15 @@ def select_support(axis, start, stop, closed, minimum, name, *, require_coverage
     return slice(first, end)
 
 
+def select_time_support(times, start, stop, closed, minimum, name, *, require_coverage=True):
+    """Treat a stored time and a requested edge separated only by epoch roundoff as equal."""
+    tolerance = 4 * np.spacing(max(1., abs(times[0]), abs(times[-1])))
+    def snap(edge):
+        nearest = times[np.argmin(np.abs(times - edge))]
+        return nearest if abs(nearest - edge) <= tolerance else edge
+    return select_support(times, snap(start), snap(stop), closed, minimum, name, require_coverage=require_coverage)
+
+
 def represent_power(raw_db: np.ndarray, source_reference: str, params: TFRBandMeasuresParams,
                     baseline_support: slice | None) -> np.ndarray:
     """Transform a private float64 block, baselining each frequency independently."""

@@ -9,6 +9,7 @@ from bidsforge.processing.base import BaseProcessing, BaseProcessingResult
 from bidsforge.processing.tfr_band_measures.identity import anchor_key_status, relative_bids_path
 from bidsforge.processing.welch_psd import load_welch_psd_result
 
+from .catalog import peak_bands, spectral_measure_definition
 from .params import SpectralParametersParams
 
 
@@ -20,13 +21,15 @@ class SpectralParametersResult(BaseProcessingResult):
 
 
 def band_heights(peaks, bands):
-    ordered = sorted(bands, key=lambda b: b.fmin_hz)
-    contiguous = len(ordered) > 1 and all(a.fmax_hz == b.fmin_hz for a, b in zip(ordered, ordered[1:]))
+    return _sum_peak_heights(peaks, peak_bands([b.model_dump() for b in bands]))
+
+
+def _sum_peak_heights(peaks, bands):
     centers, heights = peaks[:, 0], peaks[:, 1]
     result = {}
-    for i, band in enumerate(ordered):
-        below = centers <= band.fmax_hz if contiguous and i == len(ordered)-1 else centers < band.fmax_hz
-        result["periodic_peak_height_" + band.name] = float(heights[(centers >= band.fmin_hz) & below].sum())
+    for name, band in bands.items():
+        below = centers <= band["fmax_hz"] if band["closed"] == "both" else centers < band["fmax_hz"]
+        result[name] = float(heights[(centers >= band["fmin_hz"]) & below].sum())
     return result
 
 
@@ -100,9 +103,12 @@ class SpectralParametersProcessing(BaseProcessing):
         if path is not None and "derivatives" in path.parts:
             metadata["source_psd"] = relative_bids_path(path, derivative=True)
         catalog = {"aperiodic_exponent": "1", "aperiodic_offset": "log10(V^2/Hz)"}
-        catalog.update({"periodic_peak_height_" + b.name: "log10(power ratio)" for b in p.bands})
-        metadata["measure_catalog"] = {name: dict(unit=unit, producer="spectral_parameters", fit=settings)
-                                       for name, unit in catalog.items()}
+        bands = peak_bands(settings["bands"])
+        catalog.update(dict.fromkeys(bands, "log10(power ratio)"))
+        metadata["measure_catalog"] = {
+            name: spectral_measure_definition(name, dict(unit=unit, producer="spectral_parameters", fit=settings))
+            for name, unit in catalog.items()
+        }
         metadata["source_settings"] = {k: metadata[k] for k in ("montage_mode", "bipolar_direction")}
         metadata["source_settings"]["spectral_settings"] = metadata.get("welch", {})
         obs = source.observations.drop(columns="status", errors="ignore")
@@ -116,7 +122,7 @@ class SpectralParametersProcessing(BaseProcessing):
         for i, j in np.ndindex(source.psd.shape[:2]):
             exponent, offset, quality, peaks, status = _fit_one(
                 model, frequencies, source.psd[i, j, mask], source.status[i, j], p.min_r_squared)
-            values = band_heights(peaks, p.bands)
+            values = _sum_peak_heights(peaks, bands)
             fit_rows.append(dict(aperiodic_exponent=exponent, aperiodic_offset=offset, r_squared=quality,
                                  n_peaks=len(peaks), status=status,
                                  **{k: v if status == "ok" else np.nan for k, v in values.items()}))

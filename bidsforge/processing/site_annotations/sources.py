@@ -7,9 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.helpers import parse_entities, normalize_subject_value
-from bidsforge.bids.matching import find_best_entity_match
+from bidsforge.bids.matching import recording_table_matches
 from bidsforge.processing.utils.channels import normalize_channel_name
 
 MISSING = {"", "n/a", "na", "none", "nan", "unknown", "not available"}
@@ -98,21 +97,29 @@ class SourceRows:
         return normalize_channel_name(first) == normalize_channel_name(second)
 
 
-def _match(root, recording, space, suffix, extensions):
-    target = BIDSFile.from_path(root / recording)
-    entities = parse_entities(target.path)
-    candidates = []
-    for folder in target.path.parents:
-        for path in folder.glob(f"*_{suffix}.*"):
+def inherited_table(root, recording, space, suffix, extensions):
+    """Find the most specific compatible file at the nearest BIDS directory level."""
+    target = root / recording
+    entities = parse_entities(target)
+    for folder in target.parents:
+        candidates = []
+        for path in folder.glob(f"*{suffix}.*"):
+            if path.stem.split("_")[-1] != suffix:
+                continue
             fields = parse_entities(path)
-            if (path.suffix.lower() in extensions and fields.get("space", "") == space
-                    and all(entities.get(k) == v for k, v in fields.items() if k != "space")):
-                candidates.append(BIDSFile.from_path(path))
+            file_space = fields.pop("space", "")
+            if (path.is_file() and path.suffix.lower() in extensions and file_space == space
+                    and recording_table_matches(entities, fields, alias_groups=[(k,) for k in fields])):
+                candidates.append((len(fields), path))
+        if candidates:
+            specificity = max(score for score, _ in candidates)
+            best = [path for score, path in candidates if score == specificity]
+            if len(best) != 1:
+                raise ValueError(f"Ambiguous {suffix} match for {target.name}: {best}")
+            return best[0]
         if folder == root:
             break
-    groups = [(key,) for key in entities if key != "space"]
-    match = find_best_entity_match(target, candidates, alias_groups=groups, ambiguity_label=suffix)
-    return match.path if match else None
+    return None
 
 
 def _table(path):
@@ -133,9 +140,9 @@ def load_source(root, recording, subject, implant, space, spec, cache):
     if spec.path:
         path = (root / spec.path).resolve()
     else:
-        path = _match(root, recording, space, "electrodes", {".tsv", ".csv"})
+        path = inherited_table(root, recording, space, "electrodes", {".tsv", ".csv"})
         if path:
-            sidecar = _match(root, recording, space, "coordsystem", {".json"})
+            sidecar = inherited_table(root, recording, space, "coordsystem", {".json"})
         if sidecar:
             meta = json.loads(sidecar.read_text(encoding="utf-8-sig"))
             frame = str(meta.get("iEEGCoordinateSystem") or "")
