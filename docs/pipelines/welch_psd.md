@@ -53,6 +53,8 @@ pooled_path = pool_writer.write(combined)
 
 Omit either bound to use the respective recording edge. Offsets are in seconds and the interval is clipped to the recording. A missing requested event leaves an audited interval. Set `implantation_id` explicitly when a session contains multiple implantations. With no override, grouping uses the subject and session.
 
+Runs from different sessions can be pooled when every source explicitly identifies the same implantation and the remaining pooling settings match. The pooled filename then omits the session. Source metadata retains each run's session. Subtraction direction is checked for bipolar montages.
+
 To pool previously saved intervals, pass `[load_welch_psd_result(path) for path in paths]` to `pool_welch_psds`. Pooling aligns signed contact identities, verifies units, interval definitions, equivalent segment duration, hop, FFT duration and the exact selected frequency grid. A run with insufficient frequency coverage receives zero weight. For each site the linear weight is its accepted segment count. The contribution table retains absent sites, rejected runs and their reasons. Distinct configurations for a given run should use separate writer descriptions.
 
 ## HDF5 output

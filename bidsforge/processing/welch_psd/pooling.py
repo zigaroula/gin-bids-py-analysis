@@ -31,6 +31,12 @@ def pool_welch_psds(results, frequency_range_hz=None):
         if not np.isfinite([lo, hi]).all() or not 0 <= lo < hi:
             raise ValueError("Invalid pooling frequency range.")
     first = results[0].metadata
+    implant = first.get("implantation_id") or first.get("session")
+    sessions = {r.metadata["session"] for r in results}
+    session = first["session"] if len(sessions) == 1 else None
+    compatible_fields = ["subject", "task", "unit", "montage_mode"]
+    if first["montage_mode"] == "bipolar":
+        compatible_fields.append("bipolar_direction")
     identifiers = [r.metadata.get("recording_id") for r in results]
     if len(set(identifiers)) != len(results):
         raise ValueError("Duplicate recording in PSD pool.")
@@ -40,7 +46,16 @@ def pool_welch_psds(results, frequency_range_hz=None):
         m = r.metadata
         if m["observation_kind"] != "recording" or len(r.observations) != 1:
             raise ValueError("Pooling requires one recording interval per run.")
-        for k in ("subject", "session", "implantation_id", "task", "unit", "montage_mode", "bipolar_direction"):
+        if (m.get("implantation_id") or m["session"]) != implant:
+            raise ValueError(f"Incompatible implantation_id for {m['recording_id']}.")
+        if len(sessions) > 1:
+            # A stored ID distinct from the session also attests an explicit override in older files.
+            explicit = m["parameters"].get("implantation_id")
+            if explicit is None and m.get("implantation_id") != m["session"]:
+                explicit = m.get("implantation_id")
+            if explicit is None or explicit != implant:
+                raise ValueError("Pooling across sessions requires an explicit implantation_id for every recording.")
+        for k in compatible_fields:
             if m[k] != first[k]:
                 raise ValueError(f"Incompatible {k} for {m['recording_id']}.")
         if _window_definition(m) != _window_definition(first):
@@ -97,16 +112,17 @@ def pool_welch_psds(results, frequency_range_hz=None):
     np.divide(total, weights[..., None], out=total, where=weights[..., None] > 0)
     total[weights == 0] = np.nan
     signature = json.dumps([sorted(identifiers), frequency_range_hz, _window_definition(first),
-                            first["implantation_id"], reference_settings, sorted(sites.site_id)], sort_keys=True)
+                            implant, reference_settings, sorted(sites.site_id)], sort_keys=True)
     group_id = "pool" + hashlib.sha256(signature.encode()).hexdigest()[:16]
     entities = dict(sub=first["subject"], proc=group_id)
-    for k, v in (("ses", first["session"]), ("task", first["task"])):
+    for k, v in (("ses", session), ("task", first["task"])):
         if v:
             entities[k] = v
     contributions = pd.DataFrame(audit, columns=["recording_id", "site_id", "n_segments", "status"])
-    meta = {k: first[k] for k in ("subject", "session", "task", "implantation_id", "unit", "montage_mode",
-                                   "bipolar_direction", "dimension_order")}
-    meta.update(observation_kind="aggregate", group_id=group_id, output_entities=entities,
+    meta = {k: first[k] for k in ("subject", "task", "unit", "montage_mode", "dimension_order")}
+    direction = first["bipolar_direction"] if first["montage_mode"] == "bipolar" else None
+    meta.update(session=session, implantation_id=implant, bipolar_direction=direction,
+                observation_kind="aggregate", group_id=group_id, output_entities=entities,
                 frequency_range_hz=frequency_range_hz, sources=sources,
                 contributors=contributions.loc[contributions.n_segments > 0, "recording_id"].unique().tolist())
     observations = pd.DataFrame([dict(observation_id=group_id, window_id=first["parameters"]["recording_window_id"])])

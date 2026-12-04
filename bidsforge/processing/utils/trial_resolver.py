@@ -27,6 +27,7 @@ from bidsforge.processing.utils.events import AnnotationEvent
 from bidsforge.processing.utils.tables import (
     LoadedTableRow,
     load_table_rows,
+    optional_table_value,
     row_code_value,
     row_float_value,
     row_int_value,
@@ -251,6 +252,9 @@ class TableTrialResolver(BaseModel):
         if not condition_rows:
             return []
 
+        if self.require_unique_anchor_match:
+            return self._strict_trial_rows(rows, condition_rows)
+
         direct_rows = [
             row
             for row in condition_rows
@@ -271,6 +275,30 @@ class TableTrialResolver(BaseModel):
             for row in ordered_condition_rows
         ]
 
+    def _strict_trial_rows(
+        self, rows: Sequence[LoadedTableRow], condition_rows: Sequence[LoadedTableRow],
+    ) -> list[_TrialRow]:
+        """Resolve each timed row directly or through an untimed behavioural row."""
+        labels_by_id: dict[str, list[LoadedTableRow]] = {}
+        for label in condition_rows:
+            trial_id = optional_table_value(label, self.trial_id_column)
+            if trial_id is not None and not self._has_anchor_info(label):
+                labels_by_id.setdefault(trial_id, []).append(label)
+
+        candidates = []
+        for event in rows:
+            if not self._has_anchor_info(event):
+                continue
+            labels = labels_by_id.get(optional_table_value(event, self.trial_id_column), [])
+            if self._has_condition_inputs(event):
+                resolution = resolve_conditions(self.conditions, event.values)
+                missing = {"missing_condition_column", "missing_condition_value"}
+                if resolution.label is not None or not labels or not missing.intersection(resolution.issues):
+                    labels = [event]
+            for label in labels:
+                candidates.append(self._make_trial_row(event_row=event, label_row=label))
+        return candidates
+
     def _join_event_and_label_rows(
         self,
         event_rows: Sequence[LoadedTableRow],
@@ -278,23 +306,10 @@ class TableTrialResolver(BaseModel):
     ) -> list[_TrialRow]:
         """Join separate event and condition rows, first by trial_id, then by order."""
         if self.trial_id_column:
-            if self.require_unique_anchor_match:
-                # Each trial can have several events. Keep all candidates until
-                # the onset/code match, together with the label row they use.
-                labels_by_id = {}
-                for label in labeled_rows:
-                    trial_id = row_value(label, self.trial_id_column)
-                    if trial_id:
-                        labels_by_id.setdefault(trial_id, []).append(label)
-                return [
-                    self._make_trial_row(event_row=event, label_row=label)
-                    for event in event_rows
-                    for label in labels_by_id.get(row_value(event, self.trial_id_column), ())
-                ]
             events_by_trial_id = {
                 trial_id: row
                 for row in event_rows
-                if (trial_id := row_value(row, self.trial_id_column)) is not None
+                if (trial_id := optional_table_value(row, self.trial_id_column)) is not None
             }
             if events_by_trial_id:
                 joined = [
@@ -303,13 +318,11 @@ class TableTrialResolver(BaseModel):
                         label_row=label_row,
                     )
                     for label_row in labeled_rows
-                    if (trial_id := row_value(label_row, self.trial_id_column)) in events_by_trial_id
+                    if (trial_id := optional_table_value(label_row, self.trial_id_column)) in events_by_trial_id
                 ]
                 if joined:
                     return joined
 
-        if self.require_unique_anchor_match:
-            return []
         ordered_events = self._sort_rows(event_rows)
         ordered_labels = self._sort_rows(labeled_rows)
         return [
@@ -341,11 +354,10 @@ class TableTrialResolver(BaseModel):
                 [i for i, row in enumerate(trial_rows) if self._row_matches_anchor_onset(row, event)]
                 for event in anchor_events
             ]
-            # Two different events joined to the same behavioural row cannot
-            # establish two independent trial assignments.
+            # A behavioural trial can span several rows. Without an explicit ID,
+            # the matched row itself still cannot be reused for another anchor.
             label_keys = [
-                (row.metadata["label_source_path"], row.metadata["label_row_index"])
-                if "label_source_path" in row.metadata else i
+                row.trial_id or (row.metadata.get("label_source_path"), row.metadata.get("label_row_index", i))
                 for i, row in enumerate(trial_rows)
             ]
             uses = Counter(label_keys[i] for candidates in matches for i in candidates)
@@ -474,7 +486,7 @@ class TableTrialResolver(BaseModel):
         label_row: LoadedTableRow | None,
     ) -> _TrialRow:
         """Build a ``_TrialRow`` by merging anchor info from *event_row* and condition inputs."""
-        trial_id = row_value(event_row, self.trial_id_column) or row_value(
+        trial_id = optional_table_value(event_row, self.trial_id_column) or optional_table_value(
             label_row, self.trial_id_column
         )
         anchor_onset_s = row_float_value(event_row, self.anchor_onset_column)

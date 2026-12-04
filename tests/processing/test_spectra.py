@@ -23,8 +23,13 @@ from bidsforge.processing.welch_psd import (
 from bidsforge.processing.welch_psd.dsp import estimate_site, welch_settings
 
 
-def recording(root, data, fs=512, run=1, first_samp=0):
-    file = BIDSFile.from_path(root / "sub-01" / "ieeg" / f"sub-01_task-test_run-{run}_ieeg.fif")
+def recording(root, data, fs=512, run=1, first_samp=0, session=None):
+    folder = root / "sub-01"
+    stem = "sub-01"
+    if session:
+        folder /= f"ses-{session}"
+        stem += f"_ses-{session}"
+    file = BIDSFile.from_path(folder / "ieeg" / f"{stem}_task-test_run-{run}_ieeg.fif")
     raw = mne.io.RawArray(np.atleast_2d(data), mne.create_info(
         [f"A{i+1}" for i in range(len(np.atleast_2d(data)))], fs, "seeg"), first_samp=first_samp, verbose=False)
     file.attach_data(raw)
@@ -225,6 +230,37 @@ def test_pool_old_and_new_implantation_keys(tmp_path):
     pooled = pool_welch_psds([load_welch_psd_result(path), results[1]])
     assert pooled.sites.site_id.tolist() == ['["01","implant","mono","A1"]']
     assert pooled.n_segments[0, 0] == sum(r.n_segments[0, 0] for r in results)
+
+
+def test_pool_across_sessions_with_documented_implant_and_effective_montage(tmp_path):
+    signal = np.random.default_rng(42).normal(size=(2, 64))
+    a, _ = recording(tmp_path, signal, fs=16, session="first")
+    b, _ = recording(tmp_path, signal, fs=16, session="second")
+    first = psd(a, implantation_id="implant")
+    second = psd(b, implantation_id="implant", bipolar_direction="next_minus_previous")
+    pool = pool_welch_psds([first, second])
+    assert pool.metadata["group_id"] == pool_welch_psds([second, first]).metadata["group_id"]
+    assert pool.metadata["session"] is None and "ses" not in pool.output_entities
+    assert pool.metadata["bipolar_direction"] is None
+    assert pool.metadata["implantation_id"] == "implant"
+    assert set(pool.metadata["contributors"]) == {first.metadata["recording_id"], second.metadata["recording_id"]}
+    np.testing.assert_array_equal(pool.n_segments, first.n_segments + second.n_segments)
+    np.testing.assert_allclose(pool.psd, first.psd)
+    path = WelchPSDWriter(WelchPSDWriterParams(bids_root=tmp_path)).write(pool)
+    assert "ses-" not in str(path.relative_to(tmp_path))
+    assert load_welch_psd_result(path).metadata == pool.metadata
+    old_meta = dict(second.metadata, parameters=dict(second.metadata["parameters"]))
+    del old_meta["parameters"]["implantation_id"]
+    old_pool = pool_welch_psds([first, replace(second, metadata=old_meta)])
+    assert old_pool.metadata["group_id"] == pool.metadata["group_id"]
+    with pytest.raises(ValueError, match="implantation_id"):
+        pool_welch_psds([psd(a), psd(b)])
+    with pytest.raises(ValueError, match="implantation_id"):
+        pool_welch_psds([psd(a), psd(b, implantation_id="first")])
+    forward = WelchPSDProcessing(WelchPSDParams(implantation_id="implant")).process_group(a)
+    reverse = WelchPSDProcessing(WelchPSDParams(implantation_id="implant", bipolar_direction="next_minus_previous"))
+    with pytest.raises(ValueError, match="bipolar_direction"):
+        pool_welch_psds([forward, reverse.process_group(b)])
 
 
 def test_boundary_peaks():

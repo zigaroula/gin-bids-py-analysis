@@ -55,6 +55,7 @@ class AnnotationMethod(BaseModel):
     label_table: TableSource | None = None
     location: Literal["bipole", "positive", "negative"] = "bipole"
     label_rule: Literal["point", "positive", "negative", "mixed"] = "point"
+    label_source: Literal["imported", "atlas", "imported_then_atlas"] = "imported_then_atlas"
     atlas: StatisticalAtlas | None = None
     regions: dict[str, str]
     selected_regions: list[str]
@@ -63,6 +64,8 @@ class AnnotationMethod(BaseModel):
 
     @model_validator(mode="after")
     def check_rules(self):
+        if self.label_source == "atlas" and self.atlas is None:
+            raise ValueError("label_source='atlas' requires a statistical atlas.")
         if self.label_rule == "mixed" and self.location != "bipole":
             raise ValueError("Mixed contact selection requires a bipolar base location.")
         if any(not label.strip() or not region.strip() for label, region in self.regions.items()):

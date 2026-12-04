@@ -21,8 +21,14 @@ ESTIMATOR_SETTINGS = (
 )
 
 
-def source_name(path):
+def measure_dataset_root(primary_path):
+    return next((p.parent for p in Path(primary_path).absolute().parents if p.name == "derivatives"), None)
+
+
+def source_name(path, root=None):
     path = Path(path)
+    if root is not None and path.absolute().is_relative_to(root):
+        return path.absolute().relative_to(root).as_posix()
     parts = path.parts
     if "derivatives" in parts:
         return Path(*parts[parts.index("derivatives"):]).as_posix()
@@ -93,7 +99,8 @@ def _apply_trial_map(frame, path):
     for field in fields:
         original = frame[field].replace("", pd.NA) if field == "anchor_code" else frame[field]
         mapped = frame.pop(field + "_mapped")
-        if (~remappable & mapped.notna() & original.notna() & original.ne(mapped)).any():
+        known = ~remappable & mapped.notna() & original.notna()
+        if original.loc[known].ne(mapped.loc[known]).any():
             raise ValueError(f"Trial correspondence conflicts with stored {field}.")
         frame[field] = mapped.combine_first(original)
     return frame
@@ -126,11 +133,11 @@ def _resolve_site_keys(observations, correspondence):
     return observations
 
 
-def read_inputs(files, params):
+def read_inputs(files, params, root=None):
     measures, windows, supports, sources, frames = {}, {}, {}, {}, []
     selected = {(m, w) for c in params.contrasts for m in c.measures for w in c.windows}
     for file in files:
-        name = source_name(file.path)
+        name = source_name(file.path, root)
         if name in sources:
             raise ValueError(f"Duplicate measure source {name}.")
         frame = load_trial_measures(file.path)
@@ -138,6 +145,8 @@ def read_inputs(files, params):
         frame.attrs = {}
         settings = meta.get("source_settings", {})
         estimator = {k: settings[k] for k in ESTIMATOR_SETTINGS if k in settings}
+        if estimator.get("montage_mode") == "mono":
+            estimator.pop("bipolar_direction", None)
         if isinstance(estimator.get("spectral_settings"), str):
             estimator["spectral_settings"] = json.loads(estimator["spectral_settings"])
         if "native_sampling_frequency_hz" in meta:

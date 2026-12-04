@@ -12,7 +12,7 @@ from bidsforge.processing.base import BaseProcessing, BaseProcessingResult
 from bidsforge.processing.utils.events import AnnotationEvent
 from bidsforge.processing.utils.tables import is_supported_table
 
-from .inputs import CELL, identify_trials, read_inputs, recording_groups, source_name
+from .inputs import CELL, identify_trials, measure_dataset_root, read_inputs, recording_groups, source_name
 from .params import TrialMeasureContrastsParams
 from .stats import compare_cell, correct_families
 
@@ -101,8 +101,8 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
         params = self.params
         tables = [f for f in group.secondaries if is_supported_table(f)]
         files = [f for f in group.all_files if f not in tables]
-        frame, metadata = read_inputs(files, params)
-        root = next((p.parent for p in group.primary.path.parents if p.name == "derivatives"), Path("."))
+        root = measure_dataset_root(group.primary.path)
+        frame, metadata = read_inputs(files, params, root)
         rows, audits = [], []
         groups_by_contrast = {}
         for contrast in params.contrasts:
@@ -114,7 +114,7 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
             selected, contrast_trials = identify_trials(selected, contrast, params.level)
             assignments = []
             for recording, trials in contrast_trials.groupby("recording_id", sort=False):
-                raw = BIDSFile.from_path(root / recording)
+                raw = BIDSFile.from_path((root or Path(".")) / recording)
                 audit = assign_trials(trials, contrast, BIDSFileGroup(raw, tables))
                 audit["recording_id"] = recording
                 audit["group_id"] = groups[recording]
@@ -139,7 +139,7 @@ class TrialMeasureContrastsProcessing(BaseProcessing):
         metadata.update(schema_name="trial_measure_contrasts", schema_version=1, scipy_version=scipy.__version__,
                         parameters=params.model_dump(mode="json"), recording_groups=common.group_id.to_dict(),
                         recording_groups_by_contrast=groups_by_contrast,
-                        resolver_tables=[source_name(f.path) for f in tables], resolver_matching="unique_onset",
+                        resolver_tables=[source_name(f.path, root) for f in tables], resolver_matching="unique_onset",
                         row_key=["group_id", "site_id", "contrast", "measure_id", "window_id"])
         contrasts = correct_families(pd.DataFrame(rows), params)
         if params.level == "recording":

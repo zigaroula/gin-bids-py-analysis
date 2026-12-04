@@ -51,7 +51,10 @@ just one run. Input files in a group must come from the same BIDS dataset.
   native keys for matching, a unique compatible onset within the resolver's
   tolerance, and a shared trial ID when joining separate event and label
   tables. A trial can have several event rows. The onset and code resolve the
-  anchor within its acquisition. Trials with an unresolved or ambiguous match remain in the audit.
+  anchor within its acquisition. A single analysis can use rows containing both onset and label
+  alongside trials whose label is joined by ID. A blank or `n/a` ID cannot link tables. If two
+  selected anchors match the same behavioural trial ID, both are audited as ambiguous.
+  Trials with an unresolved or ambiguous match remain in the audit.
 - **Established labels.** Use `label_column="column_name"` for an existing,
   verified per-trial condition label in the measure file. Values must agree
   across rows for the same trial.
@@ -74,13 +77,19 @@ with TSV columns `recording_id`, `site_id` (input) and `canonical_site_id`.
 ## Reading the derivative
 
 The writer places the contrast TSV, JSON sidecar and trial audit TSV under
-`derivatives/trial_measure_contrasts/`. The JSON records the parameters,
+`derivatives/trial_measure_contrasts/`. Each publication returns a TSV in an immutable
+version directory alongside its JSON and audit. The group's `*.current.json` manifest
+selects the current version atomically. Its `contrast_file` is relative to the manifest.
+Use `writer.get_output_path(group)` to reopen
+the current TSV, or keep the path returned by `write` to reopen an exact version.
+Earlier unversioned results can still be read at their original paths.
+Paths to resolver tables within the input dataset are relative to its root.
+The JSON records the parameters,
 SciPy version, source files, recording groups, measure definitions and actual
 sampled windows. `recording_groups_by_contrast` gives the group of each contributing
 recording for each contrast. `recording_groups` retains entries with one group across
-their contrasts. The audit filename is stored in `audit_file`. Use a separate
-`output_description` to retain analyses with different parameters for the
-same set of input files.
+their contrasts. The audit filename is stored in `audit_file`. Use separate
+`output_description` values to give analyses of the same inputs independent current versions.
 
 Each result row identifies a group, site, contrast, measure and window.
 Recording-level results also include `recording_id` for anatomical joins.

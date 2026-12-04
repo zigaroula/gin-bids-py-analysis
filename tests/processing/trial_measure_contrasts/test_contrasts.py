@@ -1,4 +1,7 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier, local
 
 import h5py
 import numpy as np
@@ -72,6 +75,101 @@ def test_oriented_statistics_and_roundtrip(tmp_path):
     assert meta["parameters"]["contrasts"][0]["condition_a"] == "A" and meta["scipy_version"]
     audit = pd.read_csv(path.parent / meta["audit_file"], sep="\t")
     assert len(audit) == 12 and set(audit.condition) == {"A", "B"}
+
+
+def test_contrast_versions_survive_failed_publication_and_retry(tmp_path, monkeypatch):
+    file = source(tmp_path)
+    writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=tmp_path))
+    old = process(file)
+    new = process(file, contrasts=[contrast(name="updated")])
+    old_path = writer.write(old)
+    replace = Path.replace
+
+    def fail_manifest(path, target):
+        if target.name.endswith(".current.json"):
+            raise PermissionError("locked manifest")
+        return replace(path, target)
+
+    with old_path.open("rb") as reader:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", fail_manifest)
+            with pytest.raises(PermissionError, match="locked manifest"):
+                writer.write(new)
+        assert writer.get_output_path(new.source_group) == old_path
+        new_path = writer.write(new)
+        assert writer.write(new) == new_path
+        assert writer.get_output_path(new.source_group) == new_path
+        assert pd.read_csv(reader, sep="\t").contrast.tolist() == ["A-B"]
+    for path, name in [(old_path, "A-B"), (new_path, "updated")]:
+        meta = json.loads(path.with_suffix(".json").read_text())
+        assert meta["parameters"]["contrasts"][0]["name"] == name
+        assert set(pd.read_csv(path, sep="\t").contrast) == {name}
+        assert set(pd.read_csv(path.parent / meta["audit_file"], sep="\t").contrast) == {name}
+    processor = TrialMeasureContrastsProcessing(TrialMeasureContrastsParams(contrasts=[contrast(name="updated")]))
+    assert processor.run([file], writer, skip_existing=True) == [new_path]
+    manifest = next(tmp_path.rglob("*.current.json"))
+    assert manifest.parent / json.loads(manifest.read_text())["contrast_file"] == new_path
+
+
+def test_unversioned_contrasts_remain_readable_after_new_publication(tmp_path):
+    file = source(tmp_path)
+    result = process(file)
+    writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=tmp_path))
+    legacy = writer.get_output_path(result.source_group)
+    legacy.parent.mkdir(parents=True)
+    result.contrasts.to_csv(legacy, sep="\t", index=False)
+    audit = legacy.with_stem(legacy.stem + "_audit")
+    result.audit.to_csv(audit, sep="\t", index=False)
+    legacy.with_suffix(".json").write_text(json.dumps({"audit_file": audit.name}))
+    processor = TrialMeasureContrastsProcessing(TrialMeasureContrastsParams(contrasts=[contrast()]))
+    assert processor.run([file], writer, skip_existing=True) == [legacy]
+    current = writer.write(process(file, contrasts=[contrast(name="updated")]))
+    assert writer.get_output_path(result.source_group) == current
+    assert pd.read_csv(legacy, sep="\t").contrast.item() == "A-B"
+    assert pd.read_csv(current, sep="\t").contrast.item() == "updated"
+
+
+def test_concurrent_contrasts_return_their_own_version(tmp_path, monkeypatch):
+    file = source(tmp_path)
+    results = [process(file, contrasts=[contrast(name=name)]) for name in ("first", "second")]
+    writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=tmp_path))
+    barrier = Barrier(2, timeout=10)
+    thread_state = local()
+    replace = Path.replace
+
+    def concurrent_replace(path, target):
+        if target.name.endswith(".current.json") and not getattr(thread_state, "attempted", False):
+            thread_state.attempted = True
+            barrier.wait()
+            error = PermissionError("Windows sharing violation")
+            error.winerror = 32
+            raise error
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", concurrent_replace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(writer.write, results))
+    assert writer.get_output_path(results[0].source_group) in paths
+    for path, name in zip(paths, ("first", "second"), strict=True):
+        assert pd.read_csv(path, sep="\t").contrast.item() == name
+        meta = json.loads(path.with_suffix(".json").read_text())
+        assert meta["parameters"]["contrasts"][0]["name"] == name
+        assert set(pd.read_csv(path.parent / meta["audit_file"], sep="\t").contrast) == {name}
+
+
+def test_inherited_behavior_paths_survive_dataset_move(tmp_path):
+    output = tmp_path / "output"
+    writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=output))
+    paths = []
+    for root in (tmp_path / "before", tmp_path / "after"):
+        measures = source(root)
+        table = root / "task-test_beh.tsv"
+        table.write_text("onset\tcode\tlabel\n0\t1\tA\n")
+        result = process(measures, BIDSFile.from_path(table), contrasts=[behavioral_contrast()])
+        assert result.metadata["resolver_tables"] == ["task-test_beh.tsv"]
+        paths.append(writer.write(result))
+        assert writer.get_output_path(result.source_group) == paths[-1]
+    assert paths[0] == paths[1]
 
 
 def test_pooled_counts_ties_absent_site(tmp_path):
@@ -219,6 +317,51 @@ def behavioral_contrast():
         conditions=[dict(label=k, when=dict(column="label", op="==", value=k)) for k in ("A", "B")],
         trial_id_column="trial_id", anchor_onset_column="onset", anchor_event_code_column="code",
     ))
+
+
+def test_missing_trial_ids_cannot_link_behavior_tables(tmp_path):
+    measures = source(tmp_path, values=[4, 5], codes=["1", "1"])
+    events = tmp_path / "sub-01_task-test_run-1_events.tsv"
+    events.write_text("trial_id\tonset\tcode\nn/a\t0\t1\nT2\t1\t1\n")
+    labels = tmp_path / "sub-01_task-test_run-1_beh.tsv"
+    labels.write_text("trial_id\tlabel\nn/a\tA\nT2\tB\n")
+    result = process(measures, BIDSFile.from_path(events), BIDSFile.from_path(labels),
+                     contrasts=[behavioral_contrast()])
+    assert result.audit.condition.dropna().tolist() == ["B"]
+    assert result.audit.exclusion_reason.iloc[0] == "no_matching_table_row"
+    assert (result.contrasts.n_a.item(), result.contrasts.n_b.item()) == (0, 1)
+
+
+@pytest.mark.parametrize("missing_onset", ["", "n/a"])
+def test_direct_and_joined_behavior_rows_contribute_together(tmp_path, missing_onset):
+    measures = source(tmp_path, values=[4, 5], codes=["1", "1"])
+    events = tmp_path / "sub-01_task-test_run-1_events.tsv"
+    events.write_text("trial_id\tonset\tcode\nT1\t0\t1\nT2\t1\t1\n")
+    labels = tmp_path / "sub-01_task-test_run-1_beh.tsv"
+    labels.write_text(f"trial_id\tonset\tlabel\nT1\t0\tA\nT2\t{missing_onset}\tB\n")
+    result = process(measures, BIDSFile.from_path(events), BIDSFile.from_path(labels),
+                     contrasts=[behavioral_contrast()])
+    assert result.audit.condition.tolist() == ["A", "B"]
+    assert (result.contrasts.n_a.item(), result.contrasts.n_b.item()) == (1, 1)
+
+
+@pytest.mark.parametrize("split_tables", [False, True])
+def test_two_anchors_of_one_behavioral_trial_are_ambiguous(tmp_path, split_tables):
+    measures = source(tmp_path, values=[4, 5, 6], codes=["1", "9", "1"])
+    events = tmp_path / "sub-01_task-test_run-1_events.tsv"
+    tables = [BIDSFile.from_path(events)]
+    rows = pd.DataFrame(dict(trial_id=["T1", "T1", "T2"], onset=[0, 1, 2], code=[1, 9, 1]))
+    if split_tables:
+        labels = tmp_path / "sub-01_task-test_run-1_beh.tsv"
+        labels.write_text("trial_id\tlabel\nT1\tA\nT2\tB\n")
+        tables.append(BIDSFile.from_path(labels))
+    else:
+        rows["label"] = ["A", "A", "B"]
+    rows.to_csv(events, sep="\t", index=False)
+    result = process(measures, *tables, contrasts=[behavioral_contrast()])
+    assert result.audit.exclusion_reason.iloc[:2].tolist() == ["ambiguous_anchor_match"] * 2
+    assert result.audit.condition.dropna().tolist() == ["B"]
+    assert (result.contrasts.n_a.item(), result.contrasts.n_b.item()) == (0, 1)
 
 
 def test_behavior_is_scoped_to_acquisition_in_files_and_rows(tmp_path):

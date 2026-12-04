@@ -41,16 +41,25 @@ def row_value(row: LoadedTableRow | None, column: str | None) -> str | None:
     return row.values.get(column)
 
 
+def optional_table_value(row: LoadedTableRow | None, column: str | None) -> str | None:
+    """Read an identifier or numeric field, treating the BIDS missing marker as absent."""
+    value = row_value(row, column)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.casefold() in {"", "n/a", "nan"} else text
+
+
 def row_float_value(row: LoadedTableRow | None, column: str | None) -> float | None:
-    raw_value = row_value(row, column)
-    if raw_value in (None, ""):
+    raw_value = optional_table_value(row, column)
+    if raw_value is None:
         return None
     return float(raw_value)
 
 
 def row_int_value(row: LoadedTableRow | None, column: str | None) -> int | None:
-    raw_value = row_value(row, column)
-    if raw_value in (None, ""):
+    raw_value = optional_table_value(row, column)
+    if raw_value is None:
         return None
     return int(raw_value)
 

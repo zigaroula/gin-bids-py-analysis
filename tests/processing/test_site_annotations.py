@@ -204,6 +204,32 @@ def test_optional_statistical_map_and_frame(tmp_path, monkeypatch):
     assert result.select("other", "1", "MNI").status.tolist() == ["incompatible_frame"] * 2
 
 
+def test_choose_an_atlas_even_when_an_imported_label_is_available(tmp_path, monkeypatch):
+    calls = []
+
+    def assign(points):
+        calls.extend(points)
+        return pd.DataFrame({"region": ["I"], "map value": [.8]})
+
+    monkeypatch.setitem(sys.modules, "siibra", SimpleNamespace(
+        get_map=lambda **kw: SimpleNamespace(assign=assign), PointCloud=lambda pts, space: pts))
+    table(tmp_path, [dict(name="A1", x=1, y=0, z=0, label="O"),
+                     dict(name="A2", x=2, y=0, z=0, label="n/a")])
+    axis = recording_inventory(raw(tmp_path), ["A1", "A2"], montage="mono")
+    atlas = dict(identifier="test-v1", version="1", space="MNI")
+    methods = [method(mode, table={}, atlas=atlas, label_source=mode)
+               for mode in ("atlas", "imported", "imported_then_atlas")]
+    result = annotate_sites(tmp_path, axis, methods)
+    assert len(calls) == 2
+    geometric = result.select("atlas", "1", "MNI")
+    assert geometric.selected.tolist() == [True, True]
+    assert geometric.label_source.tolist() == ["atlas", "atlas"] and geometric.label_table.eq("").all()
+    assert result.select("imported", "1", "MNI").status.tolist() == ["outside_selection", "unassigned"]
+    assert result.select("imported_then_atlas", "1", "MNI").label_source.tolist() == ["imported", "atlas"]
+    with pytest.raises(ValueError, match="requires a statistical atlas"):
+        method("invalid", label_source="atlas")
+
+
 def test_stored_channel_axes_and_implant_scope(tmp_path):
     p = source(tmp_path, "one")
     p.parent.mkdir(parents=True)

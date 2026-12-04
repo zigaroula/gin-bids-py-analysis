@@ -56,9 +56,11 @@ def annotate_sites(bids_root, inventory, methods, *, threshold_mm=1e-6):
                 return load_source(root, recording, subject, implant, method.space, spec, table_cache)
 
             geom = source(method.table)
-            labels = source(method.label_table) if method.label_table else geom
+            labels = None
+            if method.label_source != "atlas":
+                labels = source(method.label_table) if method.label_table else geom
             sources.append(dict(recording_id=recording, method_id=method.method_id, version=method.version,
-                                space=method.space, coordinates=geom.path, label_table=labels.path,
+                                space=method.space, coordinates=geom.path, label_table=labels.path if labels else "",
                                 coordsystem=geom.sidecar, unit=geom.unit, frame=geom.frame,
                                 frame_description=geom.description))
             for site in channels.drop_duplicates("site_id").itertuples():

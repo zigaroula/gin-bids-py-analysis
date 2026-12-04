@@ -60,12 +60,12 @@ def _points(site, geom, labels):
     for pole, key, contact in (("positive", a, site.positive_contact), ("negative", b, site.negative_contact)):
         xyz = _xyz(geom.row(key), "", geom.unit)
         points[pole] = Point(xyz, "contact" if xyz else "unavailable", contact,
-                             _label(labels.row(key), "label"))
+                             _label(labels.row(key), "label") if labels else "")
     if not b:
         points["bipole"] = points["positive"]
         return points
     xyz = _bipolar_values(geom, a, b, site, lambda row, prefix: _xyz(row, prefix, geom.unit))
-    label = _bipolar_values(labels, a, b, site, lambda row, prefix: _label(row, prefix + "label"))
+    label = _bipolar_values(labels, a, b, site, lambda row, prefix: _label(row, prefix + "label")) if labels else None
     source = "explicit_bipole"
     if xyz is None:
         p, n = points["positive"].xyz, points["negative"].xyz
@@ -116,7 +116,7 @@ def annotate(site, method, geom, labels, cache):
     def assign(point):
         if point.label:
             return point.label, None, "imported"
-        if method.atlas:
+        if method.atlas and method.label_source != "imported":
             if not frame or frame != (method.atlas.coordinate_frame or method.atlas.space):
                 return "", None, "incompatible_frame"
             if point.xyz:
