@@ -57,6 +57,7 @@ DENYLIST = [
     "outputs/**",
     "scripts/dev/**",
     "scripts/debug/**",
+    "docs/specifications/meta-insula/**",
     "docs/pipelines/hfo_spike_detection.md",
     "bidsforge/processing/hfo_spike_detection/**",
     "tests/processing/test_hfo_spike_detector_*.py",

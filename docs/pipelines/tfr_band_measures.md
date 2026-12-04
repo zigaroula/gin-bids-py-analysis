@@ -6,8 +6,9 @@ The same input can serve several analyses without recomputing the transform.
 
 ## Example
 
-The Meta Insula convention uses raw dB relative to 1 µV² and trapezoidal
-integration on both axes. This example computes alpha for each recording.
+This example integrates alpha-band power from 0 to 1 s after each anchor.
+It uses raw power in dB relative to 1 µV² and trapezoidal integration over
+frequency and time.
 
 ```python
 from pathlib import Path

@@ -25,6 +25,8 @@ The public snapshot currently excludes:
 
 - `bidsforge/processing/hfo_spike_detection/`
 - `docs/pipelines/hfo_spike_detection.md`
+- Study-specific specifications under `docs/specifications/meta-insula/`
+- `scripts/debug/`
 - `scripts/dev/`
 - `.github/`
 - local caches, virtual environments, build artifacts, and generated outputs

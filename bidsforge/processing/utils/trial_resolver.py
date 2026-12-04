@@ -6,6 +6,7 @@ labels resolved from typed condition rules over TSV/CSV secondary tables.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Protocol, Sequence
 
@@ -80,6 +81,11 @@ class TableTrialResolver(BaseModel):
     """Resolve trials from TSV/CSV tables carried in the BIDSFileGroup."""
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    require_unique_anchor_match: bool = Field(
+        default=False,
+        description="Require a unique onset match and explicit trial IDs when joining separate tables.",
+    )
 
     conditions: list[ConditionDefinition] = Field(
         default_factory=list,
@@ -267,6 +273,11 @@ class TableTrialResolver(BaseModel):
     ) -> list[_TrialRow]:
         """Join separate event and condition rows, first by trial_id, then by order."""
         if self.trial_id_column:
+            if self.require_unique_anchor_match:
+                for rows in (event_rows, labeled_rows):
+                    ids = [row_value(row, self.trial_id_column) for row in rows]
+                    if any(n > 1 for key, n in Counter(ids).items() if key is not None):
+                        raise ValueError("Ambiguous trial ID in the resolver tables.")
             events_by_trial_id = {
                 trial_id: row
                 for row in event_rows
@@ -284,6 +295,8 @@ class TableTrialResolver(BaseModel):
                 if joined:
                     return joined
 
+        if self.require_unique_anchor_match:
+            return []
         ordered_events = self._sort_rows(event_rows)
         ordered_labels = self._sort_rows(labeled_rows)
         return [
@@ -309,7 +322,19 @@ class TableTrialResolver(BaseModel):
         unmatched_rows = set(range(len(trial_rows)))
         matched_rows_by_event: dict[int, int] = {}
 
-        if any(row.anchor_onset_s is not None for row in trial_rows):
+        ambiguous_events = set()
+        if self.require_unique_anchor_match:
+            matches = [
+                [i for i, row in enumerate(trial_rows) if self._row_matches_anchor_onset(row, event)]
+                for event in anchor_events
+            ]
+            uses = Counter(i for candidates in matches for i in candidates)
+            for index, candidates in enumerate(matches):
+                if len(candidates) == 1 and uses[candidates[0]] == 1:
+                    matched_rows_by_event[index] = candidates[0]
+                elif candidates:
+                    ambiguous_events.add(index)
+        elif any(row.anchor_onset_s is not None for row in trial_rows):
             for anchor_index, anchor_event in enumerate(anchor_events):
                 candidates = [
                     row_index
@@ -336,7 +361,7 @@ class TableTrialResolver(BaseModel):
 
         for anchor_index, anchor_event in enumerate(anchor_events):
             row_index = matched_rows_by_event.get(anchor_index)
-            if row_index is None:
+            if row_index is None and not self.require_unique_anchor_match:
                 row_index = self._next_matching_order_row(
                     ordered_iter,
                     trial_rows,
@@ -352,7 +377,8 @@ class TableTrialResolver(BaseModel):
                         anchor_onset_s=anchor_event.onset_s,
                         anchor_duration_s=anchor_event.duration_s,
                         keep=False,
-                        exclusion_reason="no_matching_table_row",
+                        exclusion_reason=("ambiguous_anchor_match" if anchor_index in ambiguous_events
+                                          else "no_matching_table_row"),
                     )
                 )
                 continue
@@ -493,6 +519,8 @@ class TableTrialResolver(BaseModel):
 
     def _has_anchor_info(self, row: LoadedTableRow) -> bool:
         """Return True if the row carries at least one piece of anchor information."""
+        if self.require_unique_anchor_match:
+            return row_float_value(row, self.anchor_onset_column) is not None
         return (
             row_float_value(row, self.anchor_onset_column) is not None
             or row_int_value(row, self.anchor_event_order_column) is not None

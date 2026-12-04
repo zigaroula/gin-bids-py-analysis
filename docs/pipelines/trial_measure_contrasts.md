@@ -1,0 +1,95 @@
+# Trial measure contrasts
+
+Compare two conditions on named scalar measures and windows from version 1
+`trial_measures` HDF5 tables. Pass all measure files for one analysis in a
+single `BIDSFileGroup`. Its primary is a measure file. Its secondaries may
+include further measure files and BIDS TSV/CSV tables for a resolver.
+
+```python
+from pathlib import Path
+
+from bidsforge.bids.file import BIDSFile
+from bidsforge.bids.file_group import BIDSFileGroup
+from bidsforge.processing.trial_measure_contrasts import (
+    TrialMeasureContrastsParams, TrialMeasureContrastsProcessing,
+    TrialMeasureContrastsWriter, TrialMeasureContrastsWriterParams,
+)
+
+root = Path("path/to/bids")
+files = [BIDSFile.from_path(p) for p in sorted(
+    (root / "derivatives" / "tfr_band_measures" / "sub-01").rglob("*_measures.h5")
+)]
+group = BIDSFileGroup(files[0], files[1:])
+params = TrialMeasureContrastsParams(
+    contrasts=[dict(name="target_vs_standard", condition_a="target", condition_b="standard",
+                    codes_a=["1"], codes_b=["2"],
+                    measures=["tfr_alpha_integral"], windows=["post_0_1"])],
+    level="pooled_trials",
+)
+processor = TrialMeasureContrastsProcessing(params)
+writer = TrialMeasureContrastsWriter(TrialMeasureContrastsWriterParams(bids_root=root))
+result = processor.process_group(group)
+path = writer.write(result)
+```
+
+Replace the example codes with the anchor codes for your conditions.
+Measure and window identifiers and their case come from the input catalogues. Each contrast selects
+the Cartesian product of its measures and windows. Keep the default
+`level="recording"` for separate run results. Pooling preserves subject,
+session, implantation (session by default) and task. A site can contribute in
+just one run. Input files in a group must come from the same BIDS dataset.
+
+## Assigning conditions
+
+- **Codes.** Supply disjoint `codes_a` and `codes_b` as above. A trial with an
+  unselected or missing code has an exclusion reason in the audit.
+- **BIDS tables.** Replace the code lists with `resolver=TableTrialResolver(...)`
+  from `bidsforge.processing.utils.trial_resolver` and pass the tables as
+  secondaries. Set its condition rules and column names to match the tables.
+  The processor matches separately for each recording. It requires unique
+  native keys for matching, a unique compatible onset within the resolver's
+  tolerance, and a shared trial ID when joining separate event and label
+  tables. Trials with an unresolved or ambiguous match remain in the audit.
+- **Established labels.** Use `label_column="column_name"` for an existing,
+  verified per-trial condition label in the measure file. Values must agree
+  across rows for the same trial.
+
+Local trial IDs can repeat across sources. To combine producers for a recording,
+each source must give unique (native sample, code) pairs. The audit preserves
+the original trial IDs in `source_trials`. For legacy inputs provide
+`trial_correspondence=Path(...)` pointing to a TSV with `source`, `recording_id`,
+`trial_id`, `anchor_sample`, `anchor_code` and optionally `anchor_onset_s`.
+Use dataset-relative source paths such as `derivatives/pipeline/sub-01/...`.
+Mappings supplement missing anchors, disambiguate duplicated native keys and
+must agree with already unique recorded keys.
+For multi-run pooling of local sites use `site_correspondence=Path(...)`
+with TSV columns `recording_id`, `site_id` (input) and `canonical_site_id`.
+
+## Reading the derivative
+
+The writer places the contrast TSV, JSON sidecar and trial audit TSV under
+`derivatives/trial_measure_contrasts/`. The JSON records the parameters,
+SciPy version, source files, recording groups, measure definitions and actual
+sampled windows. The audit filename is stored in `audit_file`. Use a separate
+`output_description` to retain analyses with different parameters for the
+same set of input files.
+
+Each result row identifies a group, site, contrast, measure and window.
+`n_a` and `n_b` count finite observations with status `ok`. The two
+`n_invalid_*` columns count assigned observations removed from each side,
+and `n_unassigned` counts observations excluded during condition assignment.
+`effect` is the difference A−B in medians for Mann–Whitney (U for A) or
+means for Welch (t). Both tests are two-sided. The minimum per condition
+defaults to two. For Mann–Whitney, `min_per_condition=1` also permits testing
+when a condition has a single valid observation. Welch requires at least two
+valid observations per condition.
+
+`family_axis="measures"` corrects across the selected measures at fixed
+group, site, contrast, test and window. With `"windows"`, the measure stays
+fixed while windows vary. `family_size` counts only finite, testable p-values.
+Corrections are `fdr_bh` (default), `bonferroni` and `none`.
+Significance requires `p_adjusted < alpha`. Untestable rows have missing
+significance and `response="not_testable"`. To calculate a response proportion,
+select the group, contrast, measure and window, then count unique sites for
+the chosen response and divide by unique testable sites.
+
