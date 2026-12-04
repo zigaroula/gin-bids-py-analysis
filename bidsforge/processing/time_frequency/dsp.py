@@ -21,6 +21,7 @@ __all__ = [
     "build_time_frequency_grid",
     "compute_baseline_db",
     "compute_power_db",
+    "select_power_db",
 ]
 
 
@@ -107,3 +108,21 @@ def compute_baseline_db(
 
 def apply_baseline_correction(power_db_raw: np.ndarray, baseline_db: np.ndarray) -> np.ndarray:
     return (np.asarray(power_db_raw, dtype=np.float32) - baseline_db[..., np.newaxis]).astype(np.float32)
+
+
+def select_power_db(
+    power_db: np.ndarray, baseline_db: np.ndarray, *, apply_baseline: bool, mode: str,
+) -> np.ndarray:
+    """Select stored, raw or corrected dB power for a whole TFR or a trial block."""
+    power = np.array(power_db, dtype=np.float64, copy=True)
+    if mode == "stored":
+        return power
+    if mode not in {"raw", "baseline_corrected"}:
+        raise ValueError(f"Unsupported power_mode={mode!r}.")
+    if power.ndim != 4 or np.shape(baseline_db) != power.shape[:-1]:
+        raise ValueError("baseline_db must match the trial, channel and frequency axes.")
+    if mode == "raw" and apply_baseline:
+        power += baseline_db[..., None]
+    if mode == "baseline_corrected" and not apply_baseline:
+        power -= baseline_db[..., None]
+    return power

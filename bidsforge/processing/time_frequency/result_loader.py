@@ -45,6 +45,10 @@ def _load_from_hdf5(path: Path) -> TimeFrequencyProcessingResult:
             original_fs=float_scalar(dataset_or_none(fh, "meta/sampling_frequency_hz"), default=0.0),
             events=_load_hdf5_events(fh),
             trial_anchors=_load_hdf5_events(fh, "trial_anchors"),
+            bipolar_contacts=list(zip(
+                fh["montage/positive_contact"].asstr()[:], fh["montage/negative_contact"].asstr()[:],
+                strict=True,
+            )) if "montage" in fh else None,
         )
 
 
@@ -61,11 +65,12 @@ def _load_from_matlab(path: Path) -> TimeFrequencyProcessingResult:
     frequencies = np.asarray(root.axes.frequency_hz, dtype=np.float64).ravel()
     times = np.asarray(root.axes.time_s, dtype=np.float64).ravel()
     baseline_shape = (len(trial_ids), len(channel_names), len(frequencies))
+    montage = getattr(root, "montage", None)
     return TimeFrequencyProcessingResult(
         source_group=BIDSFileGroup(primary=BIDSFile.from_path(raw_bids_path)),
         metadata=_load_matlab_metadata(meta),
-        power_db=np.asarray(root.data.power_db, dtype=np.float32).reshape(*baseline_shape, len(times)),
-        baseline_db=np.asarray(root.data.baseline_db, dtype=np.float32).reshape(baseline_shape),
+        power_db=_restore_matlab_axes(root.data.power_db, (*baseline_shape, len(times))),
+        baseline_db=_restore_matlab_axes(root.data.baseline_db, baseline_shape),
         trial_ids=trial_ids,
         channel_names=channel_names,
         frequency_hz=frequencies,
@@ -73,7 +78,20 @@ def _load_from_matlab(path: Path) -> TimeFrequencyProcessingResult:
         original_fs=mat_float(getattr(meta, "sampling_frequency_hz", None), default=0.0),
         events=_load_matlab_events(getattr(root, "events", None)),
         trial_anchors=_load_matlab_events(getattr(root, "trial_anchors", None)),
+        bipolar_contacts=list(zip(
+            mat_str_list(montage.positive_contact), mat_str_list(montage.negative_contact), strict=True,
+        )) if montage is not None else None,
     )
+
+
+def _restore_matlab_axes(values, shape: tuple[int, ...]) -> np.ndarray:
+    array = np.asarray(values, dtype=np.float32)
+    # scipy squeezes every empty MATLAB array to (0,), irrespective of its other axes.
+    if array.size == 0 and 0 in shape:
+        return array.reshape(shape)
+    if array.shape != tuple(size for size in shape if size != 1):
+        raise ValueError(f"MATLAB TFR dimensions {array.shape} do not match axes {shape}.")
+    return array.reshape(shape)
 
 
 def _load_hdf5_metadata(fh: h5py.File) -> dict[str, Any]:
@@ -104,6 +122,8 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
         "transform_scope",
         "morlet_n_cycles",
         "computation_frequency_hz",
+        "event_sample_shift_samples",
+        "time_decimation",
         "power_reference",
         "spectral_settings",
         "montage_mode",
@@ -119,7 +139,9 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
         if value is not None:
             if key in {"fieldtrip_polyorder", "fieldtrip_pad_s", "morlet_n_cycles", "computation_frequency_hz"}:
                 out[key] = mat_float(value, default=float("nan"))
-            elif key in {"apply_baseline", "fieldtrip_scaling"}:
+            elif key in {"apply_baseline", "event_sample_shift_samples", "time_decimation"}:
+                out[key] = np.asarray(value).item()
+            elif key == "fieldtrip_scaling":
                 out[key] = bool(np.asarray(value).ravel()[0])
             else:
                 out[key] = mat_str(value, default="")

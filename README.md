@@ -91,6 +91,7 @@ Repository-specific scripts can live under `scripts/` when they make repeated an
 
 - `hilbert`: extracts Hilbert-band envelopes from iEEG recordings.
 - `time_frequency`: computes trial-level multitaper TFR power from iEEG recordings.
+- `tfr_band_measures`: reduces stored TFRs to band time courses and optional per-trial window integrals or means.
 - `condition_test`: compares two trial conditions at subject level.
 - `regression`: computes condition-specific trial-wise regression at subject level.
 - `condition_test_group`: aggregates `condition_test` outputs into group-level ROI statistics.
@@ -126,6 +127,7 @@ Pipeline guides:
 
 - [docs/pipelines/hilbert.md](docs/pipelines/hilbert.md)
 - [docs/pipelines/time_frequency.md](docs/pipelines/time_frequency.md)
+- [docs/pipelines/tfr_band_measures.md](docs/pipelines/tfr_band_measures.md)
 - [docs/pipelines/time_frequency_condition_test.md](docs/pipelines/time_frequency_condition_test.md)
 - [docs/pipelines/time_frequency_regression.md](docs/pipelines/time_frequency_regression.md)
 - [docs/pipelines/time_frequency_condition_test_group.md](docs/pipelines/time_frequency_condition_test_group.md)

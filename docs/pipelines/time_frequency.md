@@ -107,6 +107,10 @@ settings, including `time_frequency_method`, `fieldtrip_polyorder`,
 event, onset and native sample. Raw power is expressed in dB relative to
 1 V². Add 120 dB to express the same raw power relative to 1 µV².
 
+For bipolar output, the optional `montage` group records the positive and
+negative contacts in channel-axis order. The band-measures processor carries
+these electrical identities into each trial observation.
+
 ## FieldTrip on a Continuous Recording
 
 Use `method="fieldtrip", transform_scope="recording"`. The recording is

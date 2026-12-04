@@ -11,6 +11,7 @@ from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
 from bidsforge.bids.matching import files_matching_entities, shared_entities
 from bidsforge.processing.base import BaseProcessing
+from bidsforge.processing.time_frequency.dsp import select_power_db
 from bidsforge.processing.time_frequency.result_loader import load_time_frequency_result
 from bidsforge.processing.utils.events import AnnotationEvent, coerce_annotation_events
 from bidsforge.processing.utils.trial_resolver import ResolvedTrial, TrialResolver
@@ -63,7 +64,10 @@ class BaseTimeFrequencyStatsProcessing(BaseProcessing, ABC):
             raw_path = str(result.source_group.primary.path)
             if raw_path in source_ieeg_files:
                 raise ValueError(f"Multiple TFRs refer to the same recording: {raw_path}.")
-            power = _select_power(np.asarray(result.power_db, dtype=np.float64), result, self.params.power_mode)
+            power = select_power_db(
+                result.power_db, result.baseline_db, mode=self.params.power_mode,
+                apply_baseline=bool(result.metadata.get("apply_baseline", False)),
+            )
             if self.params.baseline_grand_average:
                 power -= np.nanmean(power, axis=3, keepdims=True, dtype=np.float64)
             power, times = _select_time_window(
@@ -335,18 +339,6 @@ def find_tfr_files(group: BIDSFileGroup) -> list[BIDSFile]:
 
 def _find_tfr_file(group: BIDSFileGroup) -> BIDSFile:
     return find_tfr_files(group)[0]
-
-
-def _select_power(power: np.ndarray, result: Any, mode: str) -> np.ndarray:
-    baseline = np.asarray(result.baseline_db, dtype=np.float64)
-    apply_baseline = bool(result.metadata.get("apply_baseline", False))
-    if mode == "stored":
-        return power.copy()
-    if mode == "raw":
-        return power + baseline[:, :, :, np.newaxis] if apply_baseline else power.copy()
-    if mode == "baseline_corrected":
-        return power.copy() if apply_baseline else power - baseline[:, :, :, np.newaxis]
-    raise ValueError(f"Unsupported power_mode={mode!r}.")
 
 
 def _select_time_window(

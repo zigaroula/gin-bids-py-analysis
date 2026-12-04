@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover
 
 from bidsforge.bids.file_group import BIDSFileGroup
 from bidsforge.processing.base import BaseProcessing
-from bidsforge.processing.utils.channels import build_montage, select_channels_for_montage
+from bidsforge.processing.utils.channels import build_montage_with_contacts, select_channels_for_montage
 from bidsforge.processing.utils.epoching import (
     build_time_axis_s,
     extract_anchor_events_with_mne,
@@ -87,7 +87,7 @@ class TimeFrequencyProcessing(BaseProcessing):
                 _mask_annotation_boundaries(data, raw, fs)
             data = data.astype(np.float32)
 
-        data, channel_names = build_montage(
+        data, channel_names, bipolar_contacts = build_montage_with_contacts(
             data=data,
             channel_names=channel_names,
             mode=self.params.montage_mode,
@@ -169,6 +169,7 @@ class TimeFrequencyProcessing(BaseProcessing):
             trial_ids=[str(trial.trial_id) for trial in kept_trials],
             channel_names=channel_names,
             frequency_hz=grid.frequency_hz,
+            bipolar_contacts=bipolar_contacts,
             time_s=grid.time_s,
             original_fs=fs,
             events=resolved_events.events,

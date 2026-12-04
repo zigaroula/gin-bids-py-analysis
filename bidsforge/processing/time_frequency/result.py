@@ -32,6 +32,7 @@ class TimeFrequencyProcessingResult(BaseProcessingResult):
     original_fs: float = 0.0
     events: list[dict[str, Any]] | None = None
     trial_anchors: list[dict[str, Any]] | None = None
+    bipolar_contacts: list[tuple[str, str]] | None = None
 
     def to_output_tree(self, *, pipeline_version: str = "unknown") -> OutputTree:
         meta: dict[str, object] = {
@@ -63,6 +64,13 @@ class TimeFrequencyProcessingResult(BaseProcessingResult):
                 "pipeline_version": pipeline_version,
             },
         }
+        if self.bipolar_contacts is not None:
+            if len(self.bipolar_contacts) != len(self.channel_names):
+                raise ValueError("bipolar_contacts must contain one pair per output channel.")
+            tree["montage"] = {
+                "positive_contact": [positive for positive, _ in self.bipolar_contacts],
+                "negative_contact": [negative for _, negative in self.bipolar_contacts],
+            }
         if self.events:
             tree["events"] = _event_columns(_normalize_events_for_output(self.events))
         if self.trial_anchors is not None:

@@ -115,8 +115,20 @@ def build_montage(
         ``(montaged_data, montaged_names)`` where *montaged_data* has shape
         ``[n_montaged_channels, n_samples]``.
     """
+    signals, names, _ = build_montage_with_contacts(data, channel_names, mode, direction, storage)
+    return signals, names
+
+
+def build_montage_with_contacts(
+    data: np.ndarray,
+    channel_names: list[str],
+    mode: MontageMode,
+    direction: BipolarDirection,
+    storage: BipolarStorage,
+) -> tuple[np.ndarray, list[str], list[tuple[str, str]] | None]:
+    """Return the montage and, for bipolar signals, its positive and negative contacts."""
     if mode == MontageMode.MONO:
-        return data, list(channel_names)
+        return data, list(channel_names), None
 
     # ------------------------------------------------------------------
     # Bipolar: group channels by electrode prefix, sort by contact index
@@ -131,6 +143,7 @@ def build_montage(
         electrode_groups[prefix].append((contact_idx, row_idx))
 
     out_rows: list[np.ndarray] = []
+    pairs: list[tuple[str, str]] = []
     out_names: list[str] = []
 
     for prefix in sorted(electrode_groups):
@@ -150,8 +163,10 @@ def build_montage(
 
             if direction == BipolarDirection.NEXT_MINUS_PREVIOUS:
                 diff = next_sig - prev_sig
+                pairs.append((next_name, prev_name))
             else:  # PREVIOUS_MINUS_NEXT
                 diff = prev_sig - next_sig
+                pairs.append((prev_name, next_name))
 
             # Choose the output channel label
             if storage == BipolarStorage.PREVIOUS:
@@ -177,7 +192,7 @@ def build_montage(
         )
 
     montaged_data = np.stack(out_rows, axis=0)
-    return montaged_data, out_names
+    return montaged_data, out_names, pairs
 
 
 def select_channels_for_montage(
