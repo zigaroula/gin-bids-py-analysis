@@ -132,6 +132,7 @@ Pipeline guides:
 - [docs/pipelines/tfr_band_measures.md](docs/pipelines/tfr_band_measures.md)
 - [docs/pipelines/welch_psd.md](docs/pipelines/welch_psd.md)
 - [docs/pipelines/spectral_parameters.md](docs/pipelines/spectral_parameters.md)
+- [docs/pipelines/site_annotations.md](docs/pipelines/site_annotations.md)
 - [docs/pipelines/time_frequency_condition_test.md](docs/pipelines/time_frequency_condition_test.md)
 - [docs/pipelines/time_frequency_regression.md](docs/pipelines/time_frequency_regression.md)
 - [docs/pipelines/time_frequency_condition_test_group.md](docs/pipelines/time_frequency_condition_test_group.md)

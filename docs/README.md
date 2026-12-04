@@ -15,6 +15,7 @@ This directory has three documentation layers. Start with the end-to-end guide i
 - [Welch PSD](./pipelines/welch_psd.md) estimates spectra for trial windows and continuous intervals and combines spectra across runs.
 - [Spectral parameters](./pipelines/spectral_parameters.md) fits the aperiodic background and periodic peaks of a Welch PSD and exports scalar measures.
 - [Trial Measure Contrasts](./pipelines/trial_measure_contrasts.md) compares two conditions at each site using scalar measures from one or more recordings.
+- [Anatomical site annotations](./pipelines/site_annotations.md) identifies electrical sites, compares anatomical selections and joins one method to measures or contrasts.
 - [Time-Frequency Condition Test](./pipelines/time_frequency_condition_test.md): subject-level two-condition statistics on TFR derivatives.
 - [Time-Frequency Regression](./pipelines/time_frequency_regression.md): subject-level trial-wise regression on TFR derivatives.
 - [Time-Frequency Condition Test Group](./pipelines/time_frequency_condition_test_group.md): group-level ROI statistics from `time_frequency_condition_test` outputs.

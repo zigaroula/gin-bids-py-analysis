@@ -195,6 +195,7 @@ class TimeFrequencyParams(BaseProcessingParams):
     )
 
     montage_mode: MontageMode = Field(default=MontageMode.MONO)
+    implantation_id: str | None = Field(default=None, min_length=1)
     bipolar_direction: BipolarDirection = Field(
         default=BipolarDirection.NEXT_MINUS_PREVIOUS
     )

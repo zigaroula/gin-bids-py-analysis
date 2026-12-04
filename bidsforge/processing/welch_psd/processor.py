@@ -6,12 +6,12 @@ import pandas as pd
 import scipy
 
 from bidsforge.bids.helpers import parse_entities
-from bidsforge.bids.matching import entities_compatible
 from bidsforge.processing.base import BaseProcessing
 from bidsforge.processing.tfr_band_measures.identity import electrical_sites, relative_bids_path
 from bidsforge.processing.utils.channels import build_montage_with_contacts, select_channels_for_montage
 from bidsforge.processing.utils.epoching import extract_anchor_events_with_mne
 from bidsforge.processing.utils.input_events import resolve_input_events
+from bidsforge.processing.utils.voltage_channels import voltage_channels
 
 from .dsp import estimate_site, welch_settings
 from .io import WelchPSDResult
@@ -93,21 +93,6 @@ def _exclusions(raw, fs):
     return spans
 
 
-def _voltage_channels(raw, group):
-    names = [name for name, kind in zip(raw.ch_names, raw.get_channel_types())
-             if kind in {"eeg", "seeg", "ecog", "dbs"} and name not in raw.info["bads"]]
-    tables = [f for f in group.secondaries if f.suffix == "channels" and f.extension == ".tsv"
-              and entities_compatible(f.entities, group.primary.entities)]
-    if len(tables) > 1:
-        raise ValueError("Multiple compatible channels.tsv tables.")
-    if not tables:
-        return names, None
-    with tables[0].ensure_loaded() as rows:
-        eligible = {row["name"] for row in rows if row["type"].upper() in {"SEEG", "ECOG", "DBS"}
-                    and row.get("status", "").lower() != "bad"}
-    return [name for name in names if name in eligible], relative_bids_path(tables[0].path, derivative=False)
-
-
 class WelchPSDProcessing(BaseProcessing):
     def __init__(self, params: WelchPSDParams):
         self.params = params
@@ -121,17 +106,16 @@ class WelchPSDProcessing(BaseProcessing):
             settings = welch_settings(p, fs)
             freq = np.fft.rfftfreq(settings["n_fft"], 1/fs)
             observations, event_meta = _observations(raw, group, p, fs)
-            names, channels_file = _voltage_channels(raw, group)
+            names, channels_file = voltage_channels(raw, group)
             empty, names = select_channels_for_montage(
                 np.empty((len(names), 0)), names, p.channels_for_montage, p.channels_to_exclude_for_montage)
             _, labels, pairs = build_montage_with_contacts(
                 empty, names, p.montage_mode, p.bipolar_direction, p.bipolar_storage)
             montage = dict(montage_mode=p.montage_mode.value, bipolar_direction=p.bipolar_direction.value,
                            bipolar_storage=p.bipolar_storage.value)
-            sites = electrical_sites(labels, pairs, montage, recording, recording)
+            sites = electrical_sites(labels, pairs, dict(montage, implantation_id=p.implantation_id),
+                                     recording, recording, mapping_source="computed_montage")
             contacts = pairs if pairs is not None else [(name,) for name in labels]
-            sites["positive_contact"] = [c[0] for c in contacts]
-            sites["negative_contact"] = [c[1] if len(c) == 2 else "" for c in contacts]
             exclusions = _exclusions(raw, fs)
             shape = (len(observations), len(sites))
             psd = np.full((*shape, freq.size), np.nan)

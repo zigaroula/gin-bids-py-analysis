@@ -11,6 +11,7 @@ import pandas as pd
 from bidsforge.bids.file import BIDSFile
 from bidsforge.bids.file_group import BIDSFileGroup
 from bidsforge.processing.base import BaseProcessingResult, BaseProcessingWriter
+from bidsforge.processing.tfr_band_measures.identity import implantation_site_key
 from bidsforge.processing.tfr_band_measures.result_loader import _read_columns
 from bidsforge.processing.tfr_band_measures.writer import _write_columns
 
@@ -71,12 +72,21 @@ def load_welch_psd_result(path):
         if file.attrs.get("schema_name") != "welch_psd" or file.attrs.get("schema_version") != 1:
             raise ValueError("Expected welch_psd schema version 1.")
         metadata = json.loads(file["meta/settings"].asstr()[()])
+        sites = _read_columns(file["axes/sites"])
+        contributions = _read_columns(file["contributions"]) if "contributions" in file else None
+        if "mapping_source" not in sites:
+            sites["mapping_source"] = "stored_site_key"
+            keys = {key: implantation_site_key(key, metadata.get("subject"), metadata.get("session"),
+                                               metadata.get("implantation_id")) for key in sites.site_id}
+            sites["site_id"] = sites.site_id.map(keys)
+            if contributions is not None:
+                contributions["site_id"] = contributions.site_id.map(keys)
         return WelchPSDResult(
             source_group=BIDSFileGroup(BIDSFile.from_path(path)), metadata=metadata, stored_path=path,
             psd=file["data/psd"][:], frequency_hz=file["axes/frequency_hz"][:],
-            observations=_read_columns(file["axes/observations"]), sites=_read_columns(file["axes/sites"]),
+            observations=_read_columns(file["axes/observations"]), sites=sites,
             n_segments=file["data/n_segments"][:], usable_duration_s=file["data/usable_duration_s"][:],
             status=file["data/status"].asstr()[:],
-            contributions=_read_columns(file["contributions"]) if "contributions" in file else None,
+            contributions=contributions,
             output_entities=metadata.get("output_entities"),
         )

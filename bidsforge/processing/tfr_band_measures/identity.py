@@ -9,6 +9,7 @@ import pandas as pd
 
 from bidsforge.bids.helpers import parse_entities
 from bidsforge.processing.time_frequency.result import TimeFrequencyProcessingResult
+from bidsforge.processing.utils.channels import normalize_channel_name
 from bidsforge.processing.utils.events import parse_annotation_description
 
 
@@ -56,7 +57,7 @@ def _label_pair(label: str, metadata: dict) -> tuple[str, str] | None:
         return None
     if storage not in {"previous_minus_next", "next_minus_previous", "previous_next", "next_previous"}:
         return None
-    separator = "-" if "_minus_" in storage else ""
+    separator = "[-–−]" if "_minus_" in storage else ""
     match = re.fullmatch(r"(.*\D)(\d+)" + separator + r"\1(\d+)", label)
     if not match:
         return None
@@ -73,29 +74,60 @@ def site_axis(source: TimeFrequencyProcessingResult, recording_id: str, source_t
     return electrical_sites(source.channel_names, source.bipolar_contacts, source.metadata, recording_id, source_tfr)
 
 
-def electrical_sites(channel_names, pairs, metadata, recording_id, source_path):
+def implantation_site_key(site_id, subject, session, implantation):
+    """Upgrade the session slot of a v1 site key when the producer documented an implantation."""
+    if not implantation or implantation == session:
+        return site_id
+    try:
+        key = json.loads(site_id)
+    except (ValueError, TypeError):
+        return site_id
+    if (isinstance(key, list) and len(key) in (4, 5) and key[0] == subject
+            and key[1] == session and key[2] in ("mono", "bipolar")):
+        key[1] = implantation
+        return json.dumps(key, ensure_ascii=False, separators=(",", ":"))
+    return site_id
+
+
+def electrical_sites(channel_names, pairs, metadata, recording_id, source_path, *, mapping_source=None):
     """Build the same site keys for raw recordings and stored TFRs."""
     entities = parse_entities(Path(recording_id))
     subject = entities["sub"]
-    session = entities.get("ses")
+    implantation = metadata.get("implantation_id") or entities.get("ses")
     montage = metadata.get("montage_mode")
     if pairs is not None and (len(pairs) != len(channel_names) or montage != "bipolar"):
         raise ValueError("Bipolar contact mapping disagrees with the channel axis or montage.")
     rows = []
+    normalized = [normalize_channel_name(name) for name in channel_names]
+    if not all(normalized) or len(set(normalized)) != len(normalized):
+        raise ValueError("Empty or colliding output channel names.")
+    contact_spellings = {}
     for index, name in enumerate(channel_names):
         pair = pairs[index] if pairs is not None else _label_pair(name, metadata)
         status = "resolved"
+        origin = mapping_source or ("stored_contacts" if pairs is not None else "montage_label")
         if montage == "mono":
-            key = [subject, session, "mono", name]
+            key = [subject, implantation, "mono", name]
+            positive, negative = name, ""
         elif montage == "bipolar" and pair is not None:
-            if not all(pair) or pair[0] == pair[1]:
+            if (isinstance(pair, str) or len(pair) != 2 or not all(pair)
+                    or normalize_channel_name(pair[0]) == normalize_channel_name(pair[1])):
                 raise ValueError(f"Invalid bipolar contact mapping for {name}.")
-            key = [subject, session, "bipolar", *pair]
+            key = [subject, implantation, "bipolar", *pair]
+            positive, negative = pair
         else:
             key = ["local", source_path, name]
             status = "ambiguous"
-        rows.append((json.dumps(key, ensure_ascii=False, separators=(",", ":")), name, status))
-    sites = pd.DataFrame(rows, columns=["site_id", "channel_name", "identity_status"])
+            positive = negative = ""
+            origin = "unresolved"
+        for contact in filter(None, (positive, negative)):
+            norm = normalize_channel_name(contact)
+            if not norm or contact_spellings.setdefault(norm, contact) != contact:
+                raise ValueError(f"Colliding contact names at {contact!r}.")
+        rows.append((json.dumps(key, ensure_ascii=False, separators=(",", ":")), name, status,
+                     positive, negative, origin))
+    sites = pd.DataFrame(rows, columns=["site_id", "channel_name", "identity_status",
+                                        "positive_contact", "negative_contact", "mapping_source"])
     if sites.site_id.duplicated().any():
         raise ValueError("Multiple output channels identify the same electrical site.")
     return sites

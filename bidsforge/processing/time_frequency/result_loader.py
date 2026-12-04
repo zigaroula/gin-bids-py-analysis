@@ -28,27 +28,40 @@ def load_time_frequency_result(path: Path | str) -> TimeFrequencyProcessingResul
     return _load_from_hdf5(path)
 
 
+def _channel_axis(fh: h5py.File, path: Path):
+    _require_hdf5_schema(fh, path.name)
+    recording = str_scalar(dataset_or_none(fh, "provenance/raw_bids_path"), default=str(path))
+    labels = decode_str_array(np.asarray(fh["axes/channel"][:], dtype=object))
+    contacts = list(zip(fh["montage/positive_contact"].asstr()[:], fh["montage/negative_contact"].asstr()[:],
+                        strict=True)) if "montage" in fh else None
+    return recording, labels, _load_hdf5_metadata(fh), contacts
+
+
+def load_time_frequency_channel_axis(path: Path):
+    """Read recording provenance, labels, metadata and contacts independently of HDF5 signal arrays."""
+    if path.suffix.lower() == ".mat":
+        result = _load_from_matlab(path)
+        return result.source_group.primary.path, result.channel_names, result.metadata, result.bipolar_contacts
+    with h5py.File(path, "r") as fh:
+        return _channel_axis(fh, path)
+
+
 def _load_from_hdf5(path: Path) -> TimeFrequencyProcessingResult:
     with h5py.File(path, "r") as fh:
-        _require_hdf5_schema(fh, path.name)
-        metadata = _load_hdf5_metadata(fh)
-        raw_bids_path = str_scalar(dataset_or_none(fh, "provenance/raw_bids_path"), default=str(path))
+        raw_bids_path, labels, metadata, contacts = _channel_axis(fh, path)
         return TimeFrequencyProcessingResult(
             source_group=BIDSFileGroup(primary=BIDSFile.from_path(raw_bids_path)),
             metadata=metadata,
             power_db=np.asarray(fh["data/power_db"][:], dtype=np.float32),
             baseline_db=np.asarray(fh["data/baseline_db"][:], dtype=np.float32),
             trial_ids=decode_str_array(np.asarray(fh["axes/trial_id"][:], dtype=object)),
-            channel_names=decode_str_array(np.asarray(fh["axes/channel"][:], dtype=object)),
+            channel_names=labels,
             frequency_hz=np.asarray(fh["axes/frequency_hz"][:], dtype=np.float64),
             time_s=np.asarray(fh["axes/time_s"][:], dtype=np.float64),
             original_fs=float_scalar(dataset_or_none(fh, "meta/sampling_frequency_hz"), default=0.0),
             events=_load_hdf5_events(fh),
             trial_anchors=_load_hdf5_events(fh, "trial_anchors"),
-            bipolar_contacts=list(zip(
-                fh["montage/positive_contact"].asstr()[:], fh["montage/negative_contact"].asstr()[:],
-                strict=True,
-            )) if "montage" in fh else None,
+            bipolar_contacts=contacts,
         )
 
 
@@ -127,6 +140,7 @@ def _load_matlab_metadata(meta: object) -> dict[str, Any]:
         "power_reference",
         "spectral_settings",
         "montage_mode",
+        "implantation_id",
         "bipolar_direction",
         "bipolar_storage",
         "fieldtrip_polyorder",

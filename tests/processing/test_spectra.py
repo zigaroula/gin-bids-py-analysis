@@ -138,6 +138,18 @@ def test_pool_identity_grid_and_audit(tmp_path):
         pool_welch_psds([a, a])
 
 
+def test_pool_old_and_new_implantation_keys(tmp_path):
+    results = [psd(recording(tmp_path, np.arange(32.), fs=8, run=i)[0], implantation_id="implant")
+               for i in (1, 2)]
+    path = WelchPSDWriter(WelchPSDWriterParams(bids_root=tmp_path)).write(results[0])
+    with h5py.File(path, "a") as file:
+        del file["axes/sites/mapping_source"]
+        file["axes/sites/site_id"][0] = '["01",null,"mono","A1"]'
+    pooled = pool_welch_psds([load_welch_psd_result(path), results[1]])
+    assert pooled.sites.site_id.tolist() == ['["01","implant","mono","A1"]']
+    assert pooled.n_segments[0, 0] == sum(r.n_segments[0, 0] for r in results)
+
+
 def test_boundary_peaks():
     bands = SpectralParametersParams(bands=[dict(name="low", fmin_hz=4, fmax_hz=8),
                                            dict(name="high", fmin_hz=8, fmax_hz=12)]).bands

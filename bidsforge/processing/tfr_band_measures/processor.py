@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from bidsforge.bids.file_group import BIDSFileGroup
+from bidsforge.bids.helpers import parse_entities
 from bidsforge.processing.base import BaseProcessing
 from bidsforge.processing.time_frequency import load_time_frequency_result
 from bidsforge.processing.time_frequency.dsp import select_power_db
@@ -110,6 +111,7 @@ class TFRBandMeasuresProcessing(BaseProcessing):
         settings = {k: v.item() if isinstance(v, np.generic) else v for k, v in source.metadata.items()}
         metadata = {
             "source_tfr": source_tfr, "recording_id": recording_id, "source_settings": settings,
+            "implantation_id": settings.get("implantation_id") or parse_entities(source.source_group.primary.path).get("ses"),
             "source_power_reference": reference, "source_apply_baseline": corrected,
             "native_sampling_frequency_hz": source.original_fs,
             "parameters": params.model_dump(mode="json"), "curve_unit": curve_unit,

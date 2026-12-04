@@ -200,6 +200,7 @@ class TimeFrequencyProcessing(BaseProcessing):
                 "fieldtrip_rounding": self.params.fieldtrip_rounding if not is_morlet else None,
                 "fieldtrip_scaling": self.params.method.value == "fieldtrip",
                 "montage_mode": self.params.montage_mode.value,
+                "implantation_id": self.params.implantation_id,
                 "bipolar_direction": self.params.bipolar_direction.value,
                 "bipolar_storage": self.params.bipolar_storage.value,
                 "events_source_requested": self.params.events_source,
